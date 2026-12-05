@@ -418,7 +418,7 @@ struct N64 {
 	// blockGen: all compiled code's addresses (the TLB, a new arena); codeGen: any block thrown away.
 	uint32_t blockGen, codeGen;
 	bool useBlocks;
-	// Compiled blocks (jit_x64.c): the code arena, how far compiled code may run, and the code
+	// Compiled blocks (jit/<arch>/backend.c): the code arena, how far compiled code may run, and the code
 	// for recent addresses (good while their jitTag is as it was).
 	bool useJit;
 	uint8_t* jitArena;
@@ -429,7 +429,7 @@ struct N64 {
 	void (*jitEnter)(struct N64*, void* code);
 	void* jitLeave;
 	struct JitEntry jitTable[JIT_TABLE_SIZE];
-	// Direct jumps made between compiled blocks (jit_a64.c), each site with what it held before:
+	// Direct jumps made between compiled blocks (jit/a64/backend.c), each site with what it held before:
 	// good while blockGen is linkGen.
 	struct JitLink {
 		uint32_t* site;
@@ -443,7 +443,7 @@ struct N64 {
 	uint32_t* vpages;
 	uint32_t vpageFilled[VPAGE_FILLED];
 	uint32_t vpageFillCount;
-	// Compiled RSP blocks (rsp_jit_x64.c): every version compiled for each IMEM address, and the
+	// Compiled RSP blocks (rsp_jit/<arch>/backend.c): every version compiled for each IMEM address, and the
 	// one for IMEM as it is; rspCodeGen changes with every write to IMEM.
 	bool useRspJit;
 	uint8_t* rspArena;
@@ -693,35 +693,17 @@ void rspVectorLoad(struct N64*, uint32_t op);
 void rspVectorStore(struct N64*, uint32_t op);
 void rspCop0(struct N64*, uint32_t op);
 void rspBreak(struct N64*);
-// rsp_jit.c, and a code generator for the host (rsp_jit_x64.c, rsp_jit_a64.c)
+// rsp_jit.c, the RSP's recompiler (and its backend for the host, rsp_jit/<arch>/backend.c)
 void* rspJitLookup(struct N64*, uint32_t pc);
 void rspJitFree(struct N64*);
-uint32_t rspDmaWait(const uint8_t* ops, uint32_t count);
-void rspDmaWaitSkip(struct N64*, uint32_t wait, uint64_t limit);
-void* rspCompile(struct N64*, const uint8_t* ops, uint32_t count, uint32_t start);
-void rspArenaFree(struct N64*);
 // blocks.c: the CPU runs from blocks of instructions fetched once, until the next event.
 void blocksRun(struct N64*);
 void blocksFree(struct N64*);
 void perfMapAdd(const void* code, size_t size, const char* kind, uint32_t address);
 void blocksInvalidatePage(struct N64*, uint32_t page);
-bool blockIsIdleLoop(const uint32_t* ops, uint32_t count, uint32_t vaddr);
-uint32_t blockIdlePair(const uint32_t* ops, uint32_t count, uint32_t vaddr);
-int blockCountLoop(const uint32_t* ops, uint32_t count, uint32_t vaddr, int32_t* imm, bool* dword);
 void idleLoad(struct N64*, uint32_t paddr, int size, uint64_t value);
 void idleStore(struct N64*, uint32_t paddr, int size, uint64_t value);
-// The cycles one pass of a poll loop takes with its cache lines in, or 0 if the block isn't one: a
-// loop back to its start through loads and ALU instructions whose every pass reads the same. For a
-// branch on what its delay slot loads, reload is that register, plus 32 when the branch is taken
-// on zero (else on non-zero); the passes are the same while it is taken on the register.
-uint32_t blockPollPass(const uint32_t* ops, uint32_t count, uint32_t vaddr, int* reload);
-// jit_x64.c
-// Whether compiled blocks may go on past conditional branches (blocks.c's throughBranch).
-extern const bool jitBranchesInside;
-void* jitCompile(struct N64*, const uint32_t* ops, uint32_t count, uint32_t vaddr, uint32_t paddr);
-void jitReset(struct N64*);
-void jitUnlink(struct N64*);
-void jitKill(struct N64*, void* code);
+// The CPU's recompiler (jit/<arch>/backend.c): its code memory freed.
 void jitFree(struct N64*);
 // rdp.c: waits for RDP commands still being drawn by other threads.
 void rdpWait(struct N64*);

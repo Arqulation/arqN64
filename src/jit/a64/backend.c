@@ -2,13 +2,13 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
-#include "n64.h"
+#include "jit-internal.h"
 #include "a64/emit.h"
 
 #include <stddef.h>
 #include <sys/mman.h>
 
-// AArch64 code for a block of cached RDRAM instructions, as jit_x64.c does it: the ALU, branches and
+// AArch64 code for a block of cached RDRAM instructions, as jit/x64/backend.c does it: the ALU, branches and
 // RDRAM loads and stores inline, the rest through cpuJitStep, stopping after any instruction that
 // takes the cycle count to the limit.
 //

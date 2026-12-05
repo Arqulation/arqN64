@@ -2,7 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
-#include "n64.h"
+#include "rsp_jit-internal.h"
 #include "x64/emit.h"
 
 #include <stddef.h>
@@ -334,7 +334,7 @@ static void sseStore(struct Emitter* e, int size, struct Opnd m, int x) {
 	sse(e, size == 16 ? 0xF3 : 0x66, size == 4 ? 0x7E : size == 8 ? 0xD6 : 0x7F, x, m);
 }
 
-// The vector unit in SSE2, as rsp_vu.c computes it, the same way rsp_jit_a64.c does in NEON. Each
+// The vector unit in SSE2, as rsp_vu.c computes it, the same way rsp_jit/a64/backend.c does in NEON. Each
 // instruction loads what it reads and stores what it writes; xmm0 = vs, xmm1 = the element of vt,
 // xmm2 = the result, xmm3-xmm5 = the accumulator's high, middle and low slices, xmm6-xmm15 scratch.
 enum { ACC_H = 3, ACC_M = 4, ACC_L = 5 };

@@ -2,13 +2,13 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
-#include "n64.h"
+#include "rsp_jit-internal.h"
 #include "a64/emit.h"
 
 #include <stddef.h>
 #include <sys/mman.h>
 
-// AArch64 code for blocks of RSP instructions, as rsp_jit_x64.c does it, but with every
+// AArch64 code for blocks of RSP instructions, as rsp_jit/x64/backend.c does it, but with every
 // instruction's timing compiled in (the first one's pairing checked against lastDesc); scalar instructions and DMEM loads and stores
 // inline, the vector unit and COP0 through C but COP0's SP status, DMA and semaphore reads.
 //
