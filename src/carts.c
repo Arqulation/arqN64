@@ -80,7 +80,7 @@ bool cartGfxRsp(const uint8_t* rom) {
 // Images, by the two CRCs at 0x10 in the header, that boot only with the fast CPU from power-on: made
 // on emulators, they hang with the caches' timing (in lle too).
 static const uint64_t bootUntimed[] = {
-	0x01CE221E1457165Aull, // Sunshine 64 (hack)
+	0x01CE221E1457165Aull, // a fan-made 3D platformer (a hack)
 };
 
 bool cartBootUntimed(const uint8_t* rom) {
@@ -189,7 +189,7 @@ static void flashCommand(struct N64* n, uint32_t v) {
 		n->flashMode = FLASH_STATUS;
 		break;
 	case 0xE1:
-		// Pokemon Puzzle League waits for status bit 0 after asking for the ID (mupen64plus).
+		// A 2000 puzzle game waits for status bit 0 after asking for the ID (mupen64plus).
 		n->flashMode = FLASH_ID;
 		n->flashStatus |= 1;
 		break;
