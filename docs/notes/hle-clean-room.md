@@ -67,8 +67,9 @@ without a ROM) in high-level graphics on the CPU renderer, hashing the picture a
 - The modules built to trap on out-of-bounds indexing and undefined integer use ran the same 50
   games, frame skip off and on, without a trap.
 - On an RG353M (Cortex-A55, one core, the GLES renderer), the last frames of ten games match the
-  old build's. Three of them, timed ten times each, run 0.3-0.4% slower; the others are within
-  0.25%.
+  old build's. Built as the nightly builds the cores (-O3), three of them timed ten times each run
+  at the old build's speed: within 0.2%, inside the spread of the runs. (The 0.3-0.4% slowdown the
+  rewrite's commit gives was measured on builds left unoptimised by the cross toolchain's file.)
 
 Where the comparison found a difference, a trace of the RDP words each task sent showed the
 command; the spec writer found the cause in the old code and corrected the description.
