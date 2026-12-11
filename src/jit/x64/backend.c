@@ -177,7 +177,7 @@ struct Jit {
 	// Outside mle the D-cache holds the data cached accesses use; with HLE accuracy (fast)
 	// there are no caches.
 	bool cacheData, fast, plainCount;
-	// FLE (Fastest): cycles counted in runs, and no load interlocks, address checks or FPU result
+	// FLE (Turbo): cycles counted in runs, and no load interlocks, address checks or FPU result
 	// fix-ups.
 	bool fle;
 	// The RDRAM the console has (ramSize, 4 MiB without the Expansion Pak): past it, the bus's.
