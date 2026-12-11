@@ -2140,6 +2140,14 @@ size_t hleStateSize(void) {
 	return offsetof(struct Hle, squeeze);
 }
 
+// A state's copy of the HLE part, as saved: zsMem, a pointer into this process (which each ZSort
+// task and ZSortB run sets again before using it: zsort.c), as zeros, so the same machine saves the
+// same bytes whichever process or computer runs it.
+void hleStateBlank(void* saved) {
+	uint8_t* const none = NULL;
+	memcpy((uint8_t*) saved + offsetof(struct Hle, zsMem), &none, sizeof(none));
+}
+
 // A state's HLE part (hleStateSize bytes, as saved) with its counts and indexes in what they count
 // and index, for a task resumed from the state, a stalled one's list sent, and the next microcode
 // looked up: the display list's call stack index, the modelview slot, the lights, ZSortB's list, the

@@ -264,6 +264,9 @@ bool n64StateSave(struct N64* n, void* data, size_t size, bool quick) {
 	put(&at, rdp, sizeof(struct RDP));
 	free(rdp);
 	put(&at, n->hle, hleStateSize());
+	if (n->hle) {
+		hleStateBlank(at - hleStateSize());
+	}
 	if (n->hleAudio) {
 		audioHleStateGet(n->hleAudio, at);
 		at += audioHleStateSize();
