@@ -734,8 +734,9 @@ static void otherModeMask(struct N64* n, struct Hle* h, bool high, uint32_t mask
 	hleEmit(n, h, (uint64_t) (0xEF000000u | (h->modeH & 0xFFFFFF)) << 32 | h->modeL);
 }
 
+// The shift is the list's, taken modulo 32 as the RSP's shifts take theirs.
 static void otherMode(struct N64* n, struct Hle* h, bool high, int shift, int len, uint32_t bits) {
-	otherModeMask(n, h, high, (len >= 32 ? 0xFFFFFFFFu : ((1u << len) - 1)) << shift, bits);
+	otherModeMask(n, h, high, (len >= 32 ? 0xFFFFFFFFu : ((1u << len) - 1)) << (shift & 31), bits);
 }
 
 // The RDP commands a display list passes on as they are, with segmented image addresses resolved.
