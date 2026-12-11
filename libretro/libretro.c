@@ -1351,6 +1351,10 @@ bool retro_load_game(const struct retro_game_info* info) {
 			contextGiven = vulkanContext = askVulkanContext();
 		}
 	}
+	// Vulkan picked where the frontend can't give it: the same GPU renderer runs in its GL context instead.
+	if (loadedVulkan && !vulkanContext && contextGiven) {
+		notify("Renderer: Vulkan isn't available, so it draws with GL");
+	}
 	chooseRenderer();
 	memcpy(game, info->data, info->size);
 	gameSize = info->size;
