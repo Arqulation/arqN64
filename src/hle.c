@@ -2140,6 +2140,14 @@ size_t hleStateSize(void) {
 	return offsetof(struct Hle, squeeze);
 }
 
+// A state's HLE part (hleStateSize bytes, as saved) with the display list's call stack index in
+// the stack: a list resumed from the state pushes and pops there.
+bool hleStateFits(const void* saved) {
+	int sp;
+	memcpy(&sp, (const uint8_t*) saved + offsetof(struct Hle, sp), sizeof(sp));
+	return sp >= 0 && sp <= DL_DEPTH;
+}
+
 size_t hleSize(void) {
 	return sizeof(struct Hle);
 }

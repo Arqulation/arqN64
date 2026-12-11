@@ -54,17 +54,23 @@ static void header(struct StateHeader* h, uint32_t has, uint32_t ram) {
 		                        (uint32_t) audioHleStateSize(), has, ram };
 }
 
-// A field of struct N64 in a state's machine (the bytes after the header), where the parts left out
-// (notSaved) move it down: value, or zeros.
-static void place(uint8_t* machine, size_t offset, const void* value, size_t size) {
+// Where a field of struct N64 is in a state's machine (the bytes after the header): the parts left
+// out (notSaved) move it down.
+static size_t inMachine(size_t offset) {
 	size_t skipped = 0;
 	for (size_t i = 0; i < PARTS && notSaved[i].from <= offset; ++i) {
 		skipped += notSaved[i].to - notSaved[i].from;
 	}
-	value ? memcpy(machine + offset - skipped, value, size) : memset(machine + offset - skipped, 0, size);
+	return offset - skipped;
+}
+
+// A field of struct N64 in a state's machine: value, or zeros.
+static void place(uint8_t* machine, size_t offset, const void* value, size_t size) {
+	value ? memcpy(machine + inMachine(offset), value, size) : memset(machine + inMachine(offset), 0, size);
 }
 #define PLACE(field, value) place(machine, offsetof(struct N64, field), (value), sizeof(((struct N64*) 0)->field))
 #define BLANK(field) PLACE(field, NULL)
+#define TAKE(field, value) memcpy((value), machine + inMachine(offsetof(struct N64, field)), sizeof(((struct N64*) 0)->field))
 
 // What a load takes from the running machine (n64StateLoad) saved as zeros, so two machines in the
 // same state save the same bytes: netplay compares states by their checksums, and pointers, compiled
@@ -240,6 +246,19 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 	memcpy(&h, data, sizeof(h));
 	header(&want, h.has, n->ramSize);
 	if (memcmp(&h, &want, sizeof(h))) {
+		return false;
+	}
+	// A state can come from a file or a netplay host: what it says the machine indexes with is checked
+	// before any of it is taken, and one out of range is refused, the running machine as it was. (One
+	// this build saved never is.) The full syncs queued behind the pending one, and the HLE list's
+	// call stack index.
+	const uint8_t* const machine = (const uint8_t*) data + sizeof(h);
+	int queued;
+	TAKE(dp.syncQueued, &queued);
+	if (queued < 0 || queued > (int) (sizeof(n->dp.syncQueue) / sizeof(n->dp.syncQueue[0]))) {
+		return false;
+	}
+	if ((h.has & HAS_HLE) && !hleStateFits(machine + machineSize() + h.ram + h.ram / 8 + sizeof(struct RDP))) {
 		return false;
 	}
 	struct N64* was = malloc(sizeof(*was));
