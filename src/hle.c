@@ -2140,12 +2140,21 @@ size_t hleStateSize(void) {
 	return offsetof(struct Hle, squeeze);
 }
 
-// A state's HLE part (hleStateSize bytes, as saved) with the display list's call stack index in
-// the stack: a list resumed from the state pushes and pops there.
+// A state's HLE part (hleStateSize bytes, as saved) with its counts and indexes in what they count
+// and index, for a task resumed from the state, a stalled one's list sent, and the next microcode
+// looked up: the display list's call stack index, the modelview slot, the lights, ZSortB's list, the
+// next vertex of the microcodes that load vertices after the last ones, the microcodes rejected,
+// and the output list's words.
 bool hleStateFits(const void* saved) {
-	int sp;
-	memcpy(&sp, (const uint8_t*) saved + offsetof(struct Hle, sp), sizeof(sp));
-	return sp >= 0 && sp <= DL_DEPTH;
+#define SAVED(field, to) memcpy(&(to), (const uint8_t*) saved + offsetof(struct Hle, field), sizeof(((struct Hle*) 0)->field))
+	int sp, depth, lights, zsbList, rareVertex, rejectedCount;
+	size_t count;
+	SAVED(sp, sp), SAVED(depth, depth), SAVED(lights, lights), SAVED(zsbList, zsbList);
+	SAVED(rareVertex, rareVertex), SAVED(rejectedCount, rejectedCount), SAVED(count, count);
+#undef SAVED
+	return sp >= 0 && sp <= DL_DEPTH && depth >= 0 && depth < MATRICES && lights >= 0 && lights <= LIGHTS &&
+	       (zsbList == 0 || zsbList == 1) && rareVertex >= 0 && rareVertex <= 1 << 30 && rejectedCount >= 0 &&
+	       rejectedCount <= (int) (sizeof(((struct Hle*) 0)->rejected) / sizeof(uint32_t)) && count <= LIST_MAX;
 }
 
 size_t hleSize(void) {
