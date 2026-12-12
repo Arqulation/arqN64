@@ -35,6 +35,10 @@
 // at its own binding. PROGRAMS: how many combine-mode keys are kept (gfx keeps their pipelines).
 enum { LEVELS = 8, TARGETS = 8, TARGET_ROWS = 480, PROGRAMS = 1024, TEXTURES = 1024, TEXTURE_BUCKETS = 2048, BATCH_VERTICES = 1 << 16, VERTEX_FLOATS = 19 };
 
+// Depth is cleared to the float just below 1, which is still farther than anything the RDP draws. Turnip
+// only fast-clears its LRZ for 0 and 1, and that fast clear can leave stale blocks that hide geometry.
+static const float DEPTH_CLEARED = 0x1.fffffep-1f;
+
 // The combiner's bindings (draw.frag). The tiles' textures are 0 to 7, followed by its uniforms and the
 // image it reads with FETCH.
 enum { BIND_UNIFORMS = 8, BIND_TARGET = 10 };
@@ -308,7 +312,7 @@ static void endPass(struct Glr* g) {
 static void depthCleared(struct Glr* g) {
 	if (g->depthClear) {
 		g->depthClear = false;
-		gfxClearTexture(g->device, g->depth, (const float[4]) { 1.0f, 0, 0, 0 });
+		gfxClearTexture(g->device, g->depth, (const float[4]) { DEPTH_CLEARED, 0, 0, 0 });
 	}
 }
 
@@ -326,7 +330,7 @@ static void passInto(struct Glr* g, struct Target* t) {
 		depthCleared(g);
 	}
 	g->depthClear = false;
-	struct GfxPass const pass = { .colors = { { t->texture, GFX_LOAD, false, { 0 } } }, .depth = { g->depth, clear ? GFX_CLEAR : GFX_LOAD, false, { 1.0f, 0 } },
+	struct GfxPass const pass = { .colors = { { t->texture, GFX_LOAD, false, { 0 } } }, .depth = { g->depth, clear ? GFX_CLEAR : GFX_LOAD, false, { DEPTH_CLEARED, 0 } },
 		                          .fetch = g->fetch };
 	gfxBeginPass(g->device, &pass);
 	gfxViewport(g->device, 0, 0, (float) (t->width * (uint32_t) t->scale), (float) (TARGET_ROWS * t->scale));
@@ -1080,7 +1084,7 @@ static void colorOf(const struct Color* c, float* out) {
 static void clearStencil(struct Glr* g) {
 	endPass(g);
 	// The pass covers all of the depth, so it can do the pending depth clear too.
-	struct GfxPass const pass = { .depth = { g->depth, g->depthClear ? GFX_CLEAR : GFX_LOAD, false, { 1.0f, 0 } } };
+	struct GfxPass const pass = { .depth = { g->depth, g->depthClear ? GFX_CLEAR : GFX_LOAD, false, { DEPTH_CLEARED, 0 } } };
 	g->depthClear = false;
 	gfxBeginPass(g->device, &pass);
 	static const float zero[4] = { 0 };
@@ -1883,7 +1887,7 @@ static void depthUpload(struct N64* n, struct Glr* g, int x0, int y0, int x1, in
 	gfxUploadTexture(d, g->zTexture, 0, 0, w, h, depth, 0);
 	free(depth);
 	endPass(g);
-	struct GfxPass const pass = { .depth = { g->depth, g->depthClear ? GFX_CLEAR : GFX_LOAD, false, { 1.0f, 0 } } };
+	struct GfxPass const pass = { .depth = { g->depth, g->depthClear ? GFX_CLEAR : GFX_LOAD, false, { DEPTH_CLEARED, 0 } } };
 	g->depthClear = false;
 	gfxBeginPass(d, &pass);
 	struct GfxState s = { 0 };
