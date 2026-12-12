@@ -1550,6 +1550,13 @@ static struct Attributes attributes(const uint64_t* w, int op) {
 	return a;
 }
 
+void rdpTriangleDepth(const uint64_t* w, int op, int32_t out[4]) {
+	struct Attributes a = attributes(w, op);
+	struct Edges e = edges(w);
+	out[0] = (int32_t) ((uint32_t) a.v[7] - (uint32_t) (e.yh >> 2) * (uint32_t) a.de[7]);
+	out[1] = a.de[7], out[2] = a.dx[7], out[3] = a.dy[7];
+}
+
 // The attributes on scanline y at pixel *baseX: stepped down the major edge a line at a time, then
 // back along x by the edge's fraction of a pixel (latched on the last sub-scanline when the major
 // edge leans away from the triangle).
@@ -4026,6 +4033,11 @@ float rdpDepthAt(struct N64* n, struct RDP* r, int x, int y) {
 float rdpDepthIn(struct N64* n, uint32_t zAddr, uint32_t width, int x, int y) {
 	uint32_t a = (zAddr + ((uint32_t) y * width + (uint32_t) x) * 2) & (RDRAM_SIZE - 2);
 	return (float) zDecompress((uint16_t) (n->rdram[a] << 8 | n->rdram[a + 1])) / 0x3FFFF;
+}
+
+uint32_t rdpDepthWord(struct N64* n, uint32_t zAddr, uint32_t width, int x, int y) {
+	uint32_t a = (zAddr + ((uint32_t) y * width + (uint32_t) x) * 2) & (RDRAM_SIZE - 2);
+	return (uint32_t) (n->rdram[a] << 8 | n->rdram[a + 1]) | (uint32_t) (n->hidden[a >> 1] & 3) << 16;
 }
 
 // Creates the GPU RDP or GPU renderer if it's wanted and doesn't exist yet. Their programs and pipelines
