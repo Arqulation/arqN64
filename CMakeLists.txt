@@ -110,4 +110,6 @@ if(ARQ_N64_APP)
 	arqulators_app(arq_n64-app DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
 		SOURCES libretro/libretro.c libretro/games.c ${PAKS_SOURCES} app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro ${PAKS_INCLUDES} LIBS n64 ZLIB::ZLIB ${APP_VULKAN_ARGS})
 	add_dependencies(arq_n64-app arq_n64-paks-font)
+	# The core's options as the app has them: its Video Driver picks Vulkan or GL for the renderer.
+	target_compile_definitions(arq_n64-app PRIVATE ARQ_N64_STANDALONE)
 endif()
