@@ -1196,12 +1196,13 @@ static void showProgress(int done, int total) {
 	}
 }
 
-// What HLE gave up for this game, said once: a graphics microcode it doesn't know (run on the RSP).
+// What HLE gave up for this game, said once: a graphics microcode it doesn't know (run on the RSP). Not
+// when Graphics Microcode is Game's Own, which runs every one there.
 static bool toldRsp;
 
 static void tellFallbacks(void) {
 	char text[160];
-	if (!toldRsp && machine->accuracy == ACCURACY_HLE && machine->stats.gfxRsp) {
+	if (!toldRsp && machine->accuracy == ACCURACY_HLE && !machine->gfxRsp && machine->stats.gfxRsp) {
 		snprintf(text, sizeof(text), "HLE doesn't know this graphics microcode (%s): it runs on the RSP, slower.", machine->stats.gfxRspUcode);
 		notify(text);
 		toldRsp = true;
