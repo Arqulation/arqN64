@@ -4043,6 +4043,10 @@ float rdpDepthIn(struct N64* n, uint32_t zAddr, uint32_t width, int x, int y) {
 	return (float) zDecompress((uint16_t) (n->rdram[a] << 8 | n->rdram[a + 1])) / 0x3FFFF;
 }
 
+uint16_t rdpDepthCompress(int z) {
+	return zCompress(z < 0 ? 0 : z > 0x3FFFF ? 0x3FFFF : z);
+}
+
 uint32_t rdpDepthWord(struct N64* n, uint32_t zAddr, uint32_t width, int x, int y) {
 	uint32_t a = (zAddr + ((uint32_t) y * width + (uint32_t) x) * 2) & (RDRAM_SIZE - 2);
 	return (uint32_t) (n->rdram[a] << 8 | n->rdram[a + 1]) | (uint32_t) (n->hidden[a >> 1] & 3) << 16;
