@@ -997,7 +997,7 @@ static struct Texture* texture(struct N64* n, struct Glr* g, struct RDP* r, int 
 	if (t->size >= 2 && (t->size == 3 || t->format == 1)) {
 		key = hashTmem(key, r->tmem, from | 0x800, len);
 	}
-	if (t->format == 2 || ((r->otherModes >> 47) & 1)) {
+	if ((r->otherModes >> 47) & 1) {
 		key = t->size == 0 ? hashTmem(key, r->tmem, 0x800 + (uint32_t) t->palette * 128, 128) : hashTmem(key, r->tmem, 0x800, 0x800);
 	}
 	*width = w, *height = h;
