@@ -2025,6 +2025,13 @@ static void depthFromRdram(struct N64* n, struct Glr* g, struct RDP* r, bool dep
 	g->zPending = false;
 	uint32_t const row = g->zWidth * 2, size = row * (uint32_t) g->zRows;
 	uint32_t const from = g->zLo - g->zAddr, to = g->zHi - g->zAddr < size ? g->zHi - g->zAddr : size;
+	// Rows below this draw's scissor wait for a draw that reaches them: a clear of the whole image
+	// followed first by a draw scissored to the top rows (a 1999 platformer's attract demo, under its
+	// title) left the rest with the last frame's depth.
+	if (g->zHi - g->zAddr > size) {
+		g->zLo = from < size ? g->zAddr + size : g->zLo;
+		g->zPending = true;
+	}
 	if (from >= to) {
 		return;
 	}
