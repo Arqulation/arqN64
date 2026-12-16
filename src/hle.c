@@ -272,6 +272,13 @@ static inline void position(struct N64* n, struct Mvp mvp, uint32_t a, struct Ve
 #endif
 }
 
+// Whether a vertex's texture coordinates are generated: the microcodes generate them in their lighting
+// code, so G_TEXTURE_GEN does nothing with lighting off (a fighting game's title logo, unlit strips
+// drawn with it left on from the shiny metal behind, kept its own coordinates). F3DFLX's makes alpha.
+static inline bool generated(const struct Hle* h) {
+	return (h->geometry & GEOM_TEXTURE_GEN) && (h->geometry & GEOM_LIGHTING) && !h->flx;
+}
+
 // A vertex's colour from the four bytes at ca (or its normal, lit), and texture coordinates generated
 // (hleTexGen) or F3DFLX's alpha (hleFlxAlpha).
 static inline void colour(struct N64* n, const struct Hle* h, struct Vertex* v, uint32_t ca, float dirs[][3], float* s, float* t) {
@@ -296,7 +303,7 @@ static inline void colour(struct N64* n, const struct Hle* h, struct Vertex* v, 
 		}
 		if ((h->geometry & GEOM_TEXTURE_GEN) && h->flx) {
 			v->a = hleFlxAlpha(n, h, e);
-		} else if (h->geometry & GEOM_TEXTURE_GEN) {
+		} else if (generated(h)) {
 			const float* lx = dirs[h->lights], * ly = dirs[h->lights + 1];
 			float gx = e[0] * lx[0] + e[1] * lx[1] + e[2] * lx[2];
 			float gy = e[0] * ly[0] + e[1] * ly[1] + e[2] * ly[2];
@@ -309,7 +316,7 @@ static inline void colour(struct N64* n, const struct Hle* h, struct Vertex* v, 
 
 // Texture coordinates are s10.5 (generated ones texels), scaled by G_TEXTURE; then fog.
 static inline void finish(const struct Hle* h, struct Vertex* v, float s, float t) {
-	float unit = (h->geometry & GEOM_TEXTURE_GEN) && !h->flx ? 1 : 1 / 32.0f;
+	float unit = generated(h) ? 1 : 1 / 32.0f;
 	v->s = s * h->texScaleS * unit;
 	v->t = t * h->texScaleT * unit;
 	if (h->geometry & GEOM_FOG) {

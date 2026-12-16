@@ -363,11 +363,13 @@ void hleVertexPosition(struct N64* n, const struct Hle* h, uint32_t a, struct Ve
 // generation a normal's three signed bytes, normalized, and alpha): alpha is byte 3 / 255 always.
 // Lighting: the ambient colour plus each light's colour times the normal's dot product with its
 // direction (from dirs) where that is above 0, each channel clamped to 1. Without lighting the bytes
-// / 255. Texture generation replaces *s and *t with hleTexGen's, from the normal's dot products with
-// the two lookats (dirs' rows lights and lights + 1); F3DFLX's sets alpha with hleFlxAlpha instead.
+// / 255. Texture generation, with lighting on too, replaces *s and *t with hleTexGen's, from the normal's
+// dot products with the two lookats (dirs' rows lights and lights + 1); F3DFLX's sets alpha with
+// hleFlxAlpha instead, lighting or not.
 void hleVertexColour(struct N64* n, const struct Hle* h, struct Vertex* v, uint32_t ca, float dirs[][3], float* s, float* t);
-// The texture coordinates: s and t (s10.5 from the vertex, or texels when generated, which F3DFLX's
-// aren't) times G_TEXTURE's scales (and 1/32 unless generated); then fog's alpha with fog on.
+// The texture coordinates: s and t (s10.5 from the vertex, or texels when generated: texture generation
+// and lighting both on, not F3DFLX) times G_TEXTURE's scales (and 1/32 unless generated); then fog's
+// alpha with fog on.
 void hleVertexFinish(const struct Hle* h, struct Vertex* v, float s, float t);
 // c / 255.0f, correctly rounded, for each byte c.
 extern const float hleUnit255[256];
