@@ -126,6 +126,8 @@ struct RSP {
 	int16_t divIn;
 	uint32_t divOut;
 	bool divDp;
+	// The last value CFC2 or CTC2 moved over the control bus, which selector 3 reads back.
+	uint16_t ctrlBus;
 	// Pipeline timing: the RSP's own clock and when each register's pending result is ready.
 	uint64_t clock;
 	uint64_t scalarReady[32];
