@@ -864,13 +864,17 @@ void busWrite32(struct N64* n, uint32_t addr, uint32_t v) {
 	case 0x048:
 		switch (addr & 0x1F) {
 		case 0x00:
-			n->si.dramAddr = v & 0xFFFFFF;
-			break;
 		case 0x04:
-			siDma(n, false);
-			break;
 		case 0x10:
-			siDma(n, true);
+			// While a DMA runs the SI refuses a new address or start and sets its DMA error bit, which
+			// stays until reset (Accu64's SI cases). mle keeps the emulators' acceptance.
+			if ((n->si.status & 1) && !n->compat) {
+				n->si.status |= 8;
+			} else if ((addr & 0x1F) == 0x00) {
+				n->si.dramAddr = v & 0xFFFFFF;
+			} else {
+				siDma(n, (addr & 0x1F) == 0x10);
+			}
 			break;
 		case 0x18:
 			n->si.status &= ~0x1000u;
