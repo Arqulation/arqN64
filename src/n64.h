@@ -338,6 +338,10 @@ struct N64 {
 
 	struct CPU cpu;
 	struct SP sp;
+	// The libretro core's resampler (the AI's rate to 44.1 kHz): where it is between the last sample
+	// it took and the next, and that last sample, saved with the machine so a loaded state plays the
+	// same sound. Both sit in what was padding (audioLast before ai), so states keep their size.
+	double audioPhase;
 	struct RSP rsp;
 	struct DP dp;
 	struct RDP* rdp;
@@ -362,6 +366,7 @@ struct N64 {
 	uint64_t checkSeq[2][4096];
 	uint32_t checkLen[2];
 	struct VI vi;
+	int16_t audioLast[2];
 	struct AI ai;
 	struct PI pi;
 	struct SI si;
