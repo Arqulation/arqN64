@@ -87,6 +87,10 @@ The score is the mean difference of 64x48 thumbnails (0-255) between our picture
 
 60 ROMs moved much closer after the RDP changes in 9cdb2a8 (1 slightly worse, a video's frame timing). The decode demos (I4, I8, GRB12/15/24) went from black to matching.
 
+Textured triangles in copy mode (the three CopyTextureTriangle ROMs, 2026-12-22) are his pictures pixel for
+pixel on the CPU renderer, the GPU renderer and the GPU RDP, on GL (llvmpipe) and Vulkan (lavapipe), at lle
+and hle.
+
 ## Still failing
 
 - LoadTLUT from 8- and 32-bit images: needs the full TMEM loading pipeline.
