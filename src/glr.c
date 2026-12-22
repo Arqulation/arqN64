@@ -2462,6 +2462,33 @@ static bool fillRows(struct N64* n, struct Glr* g, struct RDP* r, const uint64_t
 	return true;
 }
 
+// Whether the GPU fills a 16-bit image's rows from to to - 1 with a fill of two halves: where it drew some
+// of them, which would have to go back for the RDP's fill (a 1998 futuristic racer rules a line under its
+// energy bar so, every field). Not where another target holds any of them, where the fill's last column,
+// right, is past the image's, or, without the coverage model, where a half has no alpha bit, as the GPU's
+// pixels go back with it set.
+static bool fillsHalves(const struct Glr* g, const struct RDP* r, int from, int to, int right) {
+	if (r->colorSize != 2 || right >= (int) r->colorWidth || (!g->cover && (r->fillColor & 0x00010001) != 0x00010001)) {
+		return false;
+	}
+	uint32_t const lo = r->colorAddr + (uint32_t) from * r->colorWidth * 2, hi = r->colorAddr + (uint32_t) to * r->colorWidth * 2;
+	bool drawn = false;
+	for (int i = 0; i < TARGETS; ++i) {
+		const struct Target* o = &g->target[i];
+		uint32_t const oRow = o->width * (o->size == 3 ? 4 : o->size == 1 ? 1 : 2);
+		int const rows = o->loadedRows > o->dirtyTo ? o->loadedRows : o->dirtyTo;
+		if (!o->texture || !rows) {
+			continue;
+		}
+		if (o->addr == r->colorAddr && o->width == r->colorWidth && o->size == 2) {
+			drawn = o->dirtyTo > from && o->dirtyFrom < to;
+		} else if (o->addr < hi && lo < o->addr + (uint32_t) rows * oRow) {
+			return false;
+		}
+	}
+	return drawn;
+}
+
 // A depth image read or written for the first time: what was drawn there as color goes back, and
 // the GPU's depth takes all of it.
 static void depthUsed(struct N64* n, struct Glr* g, struct RDP* r) {
@@ -2698,7 +2725,8 @@ static void draw(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 			return;
 		}
 		// A fill taller than a target (several images at once), or one whose pixels aren't all the same
-		// (an 8-bit image takes the fill's bytes in turn, a 16-bit one its two halves): in RDRAM.
+		// (an 8-bit image takes the fill's bytes in turn, a 16-bit one its two halves): in RDRAM, unless
+		// the GPU can fill the halves.
 		bool uniform = r->colorSize == 3 || (r->colorSize == 2 && (r->fillColor >> 16) == (r->fillColor & 0xFFFF));
 		// The rows it reaches, the scissor's taken off.
 		int end = (y1 >> 2) + 1 < (r->scissorY1 + 3) >> 2 ? (y1 >> 2) + 1 : (r->scissorY1 + 3) >> 2;
@@ -2706,7 +2734,8 @@ static void draw(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 			// Wholly below the scissor: nothing to draw.
 			return;
 		}
-		if (r->cycleType == 3 && (end > TARGET_ROWS || !uniform)) {
+		bool const halves = r->cycleType == 3 && !uniform && end <= TARGET_ROWS && fillsHalves(g, r, y0 >> 2, end, (x1 < r->scissorX1 ? x1 : r->scissorX1) >> 2);
+		if (r->cycleType == 3 && (end > TARGET_ROWS || (!uniform && !halves))) {
 			if (end > TARGET_ROWS || !fillRows(n, g, r, w, op, y0 >> 2, end)) {
 				glrSync(n);
 				rdpDrawSoftware(n, r, w, op);
@@ -2730,15 +2759,24 @@ static void draw(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 				return;
 			}
 			int const k = g->state.target->scale;
-			uint32_t f = r->fillColor, v = f >> 16;
-			// With the coverage model, alpha holds the fill's coverage: the alpha bit of a 16-bit fill
-			// with the hidden bits set the same, or the top alpha bits of a 32-bit one.
-			uint32_t const cvg = r->colorSize == 3 ? (f & 0xFF) >> 5 : v & 1 ? 7 : 0;
-			float const color[4] = { r->colorSize == 3 ? (f >> 24) / 255.0f : ((v >> 11) & 31) / 31.0f,
-				                     r->colorSize == 3 ? ((f >> 16) & 255) / 255.0f : ((v >> 6) & 31) / 31.0f,
-				                     r->colorSize == 3 ? ((f >> 8) & 255) / 255.0f : ((v >> 1) & 31) / 31.0f,
-				                     g->cover ? (float) (cvg << 5 | COVER_DRAWN) / 255.0f : 1.0f };
-			gfxClearRect(g->device, 0, sx0 * k, sy0 * k, (sx1 - sx0) * k, (sy1 - sy0) * k, color);
+			// All of it with the fill's top half, then every odd column with the other where they differ.
+			for (int half = 0; half <= halves; ++half) {
+				uint32_t const f = r->fillColor, v = half ? f & 0xFFFF : f >> 16;
+				// With the coverage model, alpha holds the fill's coverage: the alpha bit of a 16-bit fill
+				// with the hidden bits set the same, or the top alpha bits of a 32-bit one.
+				uint32_t const cvg = r->colorSize == 3 ? (f & 0xFF) >> 5 : v & 1 ? 7 : 0;
+				float const color[4] = { r->colorSize == 3 ? (f >> 24) / 255.0f : ((v >> 11) & 31) / 31.0f,
+					                     r->colorSize == 3 ? ((f >> 16) & 255) / 255.0f : ((v >> 6) & 31) / 31.0f,
+					                     r->colorSize == 3 ? ((f >> 8) & 255) / 255.0f : ((v >> 1) & 31) / 31.0f,
+					                     g->cover ? (float) (cvg << 5 | COVER_DRAWN) / 255.0f : 1.0f };
+				if (!half) {
+					gfxClearRect(g->device, 0, sx0 * k, sy0 * k, (sx1 - sx0) * k, (sy1 - sy0) * k, color);
+					continue;
+				}
+				for (int x = sx0 | 1; x < sx1; x += 2) {
+					gfxClearRect(g->device, 0, x * k, sy0 * k, k, (sy1 - sy0) * k, color);
+				}
+			}
 			return;
 		}
 		// Rectangles have the primitive's depth whatever the depth source (a Japanese RPG's dimmed scene
