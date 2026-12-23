@@ -1092,29 +1092,97 @@ static void fillRect(struct N64* n, struct RDP* r, int x0, int y0, int x1, int y
 	}
 }
 
-// A triangle's row in fill mode on a 32-bit image whose major edge is on the right, as hardware draws
-// it (snapper64's fill triangles; fill mode is meant for rectangles): a 64-bit word a clock from the
-// word holding x1 leftwards, ceil(length / 2) clocks, with byte masks at both ends. The first word
-// is written from the last byte of x1 on; the last word up to the first byte of its odd pixel when
-// x0 is odd, the whole word when x0 is even and x1 odd, and only its first byte when both are even.
-// A one-pixel row writes nothing. Exact on a triangle's first row; later rows also lose 8-word runs
-// and move those masks on hardware, which isn't modelled.
-static void fillTriangleRow(struct N64* n, struct RDP* r, int x0, int x1, int y) {
+// Fill mode on a 32-bit image whose major edge is on the right, as hardware draws it (snapper64's
+// fill triangles; fill mode is meant for rectangles). A row writes a 64-bit word a clock from the word
+// holding x1 leftwards, ceil(length / 2) clocks, with byte masks at both ends: the first word from the
+// last byte of x1 on, the last word up to the first byte of its odd pixel when x0 is odd, the whole
+// word when x0 is even and x1 odd, only its first byte when both are even. A one-pixel row writes
+// nothing. The masks come from a stream that runs ahead of the words: between rows it holds idle
+// entries out to the 64-byte block edges, and a row's words can take the stream's last 8, 16 or 24
+// entries before its own masks (the lag), so they pick up the row before's tail. Worked out from
+// snapper64's hardware pictures: exact on 817 of its 2055 fill triangles, most bytes on the rest.
+struct FillStream {
+	uint8_t hist[32];
+	unsigned len;
+	int lag, x0, x1, y;
+	bool prev;
+};
+
+static inline int fillClocks(int x0, int x1) {
 	int const len = x1 - x0 + 1;
-	if (len <= 1 || !ownsRow(r, y)) {
+	return len <= 1 ? 0 : (len + 1) / 2;
+}
+
+static inline int fillSlot(const struct RDP* r, int y, int word) {
+	return (int) (((r->colorAddr + (uint32_t) y * r->colorWidth * 4 + (uint32_t) word * 8) & 63) >> 3);
+}
+
+static inline void fillPush(struct FillStream* f, uint8_t m) {
+	f->hist[f->len++ & 31] = m;
+}
+
+// A row's own mask for clock i of clocks; a row's end mask seen from a later row (lagged) covers only
+// up to the first byte of its odd pixel, or the first byte.
+static inline uint8_t fillMask(int x0, int x1, int i, int clocks, bool lagged) {
+	unsigned m = 0xFF;
+	if (i == 0) {
+		m &= 0xFFu << ((x1 & 1) * 4 + 3);
+	}
+	if (i == clocks - 1) {
+		int const hi = lagged ? (x0 & 1) * 4 : x0 & 1 ? 4 : x1 & 1 ? 7 : 0;
+		m &= (2u << hi) - 1;
+	}
+	return (uint8_t) m;
+}
+
+static void fillTriangleRow(struct N64* n, struct RDP* r, struct FillStream* f, int x0, int x1, int y) {
+	int const clocks = fillClocks(x0, x1), start = x1 >> 1;
+	int blank = 0, g = -1;
+	if (f->prev && fillClocks(f->x0, f->x1)) {
+		int const pclocks = fillClocks(f->x0, f->x1);
+		g = fillSlot(r, f->y, (f->x1 >> 1) - pclocks + 1) + (f->x0 & 1);
+		if (g == 0) {
+			f->lag = f->lag < 24 ? f->lag + 8 : 24;
+		} else if (f->lag == 24 && g <= 4) {
+			f->lag = 16;
+			blank = 7;
+		}
+	}
+	f->prev = true;
+	int const px1 = f->x1;
+	f->x0 = x0, f->x1 = x1, f->y = y;
+	if (clocks == 0) {
 		return;
 	}
-	int const clocks = (len + 1) / 2, start = x1 >> 1;
-	int const firstLo = (x1 & 1) * 4 + 3, lastHi = x0 & 1 ? 4 : x1 & 1 ? 7 : 0;
-	uint32_t const row = r->colorAddr + (uint32_t) y * r->colorWidth * 4, rowBytes = r->colorWidth * 4;
-	for (int i = 0; i < clocks; ++i) {
-		int const word = start - i, lo = i == 0 ? firstLo : 0, hi = i == clocks - 1 ? lastHi : 7;
-		for (int j = lo; j <= hi; ++j) {
-			int const b = word * 8 + j;
-			if (b >= 0 && (uint32_t) b < rowBytes) {
-				n->rdram[(row + (uint32_t) b) & (RDRAM_SIZE - 1)] = (uint8_t) (r->fillColor >> ((3 - (b & 3)) * 8));
+	int idle;
+	if (g >= 0) {
+		idle = g + 6 - fillSlot(r, y, start) + !(px1 & 1) + (g == 0 ? 8 : 0);
+	} else {
+		int const s = fillSlot(r, y, start - clocks + 1);
+		idle = s ? s : 8;
+	}
+	for (int i = 0; i < idle; ++i) {
+		fillPush(f, 0);
+	}
+	int const back = f->lag < (int) f->len ? f->lag : (int) f->len;
+	if (ownsRow(r, y)) {
+		uint32_t const row = r->colorAddr + (uint32_t) y * r->colorWidth * 4, rowBytes = r->colorWidth * 4;
+		for (int i = 0; i < clocks; ++i) {
+			uint8_t m = i < back ? f->hist[(f->len - (unsigned) back + (unsigned) i) & 31] : fillMask(x0, x1, i - back, clocks, false);
+			if (i < blank) {
+				m = 0;
+			}
+			int const word = start - i;
+			for (int j = 0; j < 8; ++j) {
+				int const b = word * 8 + j;
+				if (m >> j & 1 && b >= 0 && (uint32_t) b < rowBytes) {
+					n->rdram[(row + (uint32_t) b) & (RDRAM_SIZE - 1)] = (uint8_t) (r->fillColor >> ((3 - (b & 3)) * 8));
+				}
 			}
 		}
+	}
+	for (int i = clocks > 32 ? clocks - 32 : 0; i < clocks; ++i) {
+		fillPush(f, fillMask(x0, x1, i, clocks, true));
 	}
 }
 
@@ -1660,16 +1728,20 @@ static inline __attribute__((always_inline)) void triangleAs(struct N64* n, stru
 	int32_t dir = e.flip ? 1 : -1;
 	int first, end;
 	triangleRows(r, &e, &first, &end);
+	// Hardware's 32-bit fill rows depend on the rows before, so every row is walked, each thread
+	// writing its own.
+	bool const fillStream = cycleType == 3 && r->colorSize == 3 && !e.flip;
+	struct FillStream fs = { .prev = false };
 	for (int row = first; row < end; ++row) {
 		int y = lastOnly ? first + end - 1 - row : row;
 		struct Span sp;
-		if ((!lastOnly && !ownsRow(r, y)) || !span(r, &e, y, &sp)) {
+		if ((!lastOnly && !fillStream && !ownsRow(r, y)) || !span(r, &e, y, &sp)) {
 			continue;
 		}
 		// In fill mode a row takes the fill colour, as a fill rectangle's does (Lemon's FillTriangle).
 		if (cycleType == 3) {
-			if (r->colorSize == 3 && !e.flip) {
-				fillTriangleRow(n, r, sp.x0, sp.x1, y);
+			if (fillStream) {
+				fillTriangleRow(n, r, &fs, sp.x0, sp.x1, y);
 			} else {
 				fillRect(n, r, sp.x0, y, sp.x1, y);
 			}
