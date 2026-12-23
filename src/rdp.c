@@ -1092,98 +1092,126 @@ static void fillRect(struct N64* n, struct RDP* r, int x0, int y0, int x1, int y
 	}
 }
 
-// Fill mode on a 32-bit image whose major edge is on the right, as hardware draws it (snapper64's
-// fill triangles; fill mode is meant for rectangles). A row writes a 64-bit word a clock from the word
-// holding x1 leftwards, ceil(length / 2) clocks, with byte masks at both ends: the first word from the
-// last byte of x1 on, the last word up to the first byte of its odd pixel when x0 is odd, the whole
-// word when x0 is even and x1 odd, only its first byte when both are even. A one-pixel row writes
-// nothing. The masks come from a stream that runs ahead of the words: between rows it holds idle
-// entries out to the 64-byte block edges, and a row's words can take the stream's last 8, 16 or 24
-// entries before its own masks (the lag), so they pick up the row before's tail. Worked out from
-// snapper64's hardware pictures: exact on 817 of its 2055 fill triangles, most bytes on the rest.
+// Fill mode on a 32-bit image whose major edge is on the right, as hardware draws it (worked out from
+// snapper64's hardware pictures; fill mode is meant for rectangles). A row writes a 64-bit word a clock
+// from the word holding x1 leftwards. The words' byte masks come from a stream of 64-byte blocks: idle
+// entries to the block's edge, the first word's mask (the last byte of x1 on), whole words, the end mask
+// (up to the first byte of x0), idle entries again. Hardware seems to pass the blocks through a few
+// buffers, ORed into and emptied when written out. The masks run over the row before the scissor cuts its
+// right side, so a row can make more or fewer blocks of them than it writes, and each block of difference
+// leaves the words that much further behind the masks, up to three: they take the row before's.
 struct FillStream {
 	uint8_t hist[32];
 	unsigned len;
-	int lag, x0, x1, y;
-	bool prev;
+	// lag: entries the words are behind, a multiple of 8, or fillLost: not even the first mask is left.
+	int lag, extra, idle, over, blocks;
+	bool prev, full, merged;
 };
 
-static inline int fillClocks(int x0, int x1) {
-	int const len = x1 - x0 + 1;
-	return len <= 1 ? 0 : (len + 1) / 2;
-}
-
-static inline int fillSlot(const struct RDP* r, int y, int word) {
-	return (int) (((r->colorAddr + (uint32_t) y * r->colorWidth * 4 + (uint32_t) word * 8) & 63) >> 3);
-}
+enum { fillLost = 32 };
 
 static inline void fillPush(struct FillStream* f, uint8_t m) {
 	f->hist[f->len++ & 31] = m;
 }
 
-// A row's own mask for clock i of clocks; a row's end mask seen from a later row (lagged) covers only
-// up to the first byte of its odd pixel, or the first byte.
-static inline uint8_t fillMask(int x0, int x1, int i, int clocks, bool lagged) {
-	unsigned m = 0xFF;
+// A row's mask at entry i, the end mask at entry last.
+static inline uint8_t fillMask(int x0, int x1, int i, int last) {
+	unsigned m = i > last ? 0 : 0xFF;
 	if (i == 0) {
 		m &= 0xFFu << ((x1 & 1) * 4 + 3);
 	}
-	if (i == clocks - 1) {
-		int const hi = lagged ? (x0 & 1) * 4 : x0 & 1 ? 4 : x1 & 1 ? 7 : 0;
-		m &= (2u << hi) - 1;
+	if (i == last) {
+		m &= (2u << (x0 & 1) * 4) - 1;
 	}
 	return (uint8_t) m;
 }
 
-static void fillTriangleRow(struct N64* n, struct RDP* r, struct FillStream* f, int x0, int x1, int y) {
-	int const clocks = fillClocks(x0, x1), start = x1 >> 1;
-	int blank = 0, g = -1;
-	if (f->prev && fillClocks(f->x0, f->x1)) {
-		int const pclocks = fillClocks(f->x0, f->x1);
-		g = fillSlot(r, f->y, (f->x1 >> 1) - pclocks + 1) + (f->x0 & 1);
-		if (g == 0) {
-			f->lag = f->lag < 24 ? f->lag + 8 : 24;
-		} else if (f->lag == 24 && g <= 4) {
-			f->lag = 16;
-			blank = 7;
-		}
-	}
-	f->prev = true;
-	int const px1 = f->x1;
-	f->x0 = x0, f->x1 = x1, f->y = y;
-	if (clocks == 0) {
+// The mask i entries after the row's own first one: the rows before's when i is negative (32 at most).
+static inline uint8_t fillAt(const struct FillStream* f, int x0, int x1, int i, int last) {
+	return i < 0 ? f->hist[(f->len + (unsigned) i) & 31] : fillMask(x0, x1, i, last);
+}
+
+// right: the row's last pixel before the scissor. lastRow: the triangle's last.
+static void fillTriangleRow(struct N64* n, struct RDP* r, struct FillStream* f, int x0, int x1, int right, int y, bool lastRow) {
+	if (x1 < x0) {
 		return;
 	}
-	int idle;
-	if (g >= 0) {
-		idle = g + 6 - fillSlot(r, y, start) + !(px1 & 1) + (g == 0 ? 8 : 0);
-	} else {
-		int const s = fillSlot(r, y, start - clocks + 1);
-		idle = s ? s : 8;
+	int const start = x1 >> 1, words = start - (x0 >> 1) + 1;
+	uint32_t const row = r->colorAddr + (uint32_t) y * r->colorWidth * 4, rowBytes = r->colorWidth * 4;
+	int const lead = 7 - (int) (((row >> 3) + (uint32_t) start) & 7), firstBlock = 8 - lead;
+	int const blocks = (lead + words + 7) / 8;
+	bool const cut = right > x1;
+	int last = ((cut ? right : x1) - x0 + 1) >> 1;
+	if (!cut && (x0 & 1) && !(x1 & 1)) {
+		--last;
 	}
-	for (int i = 0; i < idle; ++i) {
+	// The lag, from what the row before left. blank: the first block's masks were used up already.
+	// further: the first block is one more behind.
+	bool blank = false, further = false;
+	if (f->merged) {
+		f->lag -= 8;
+	} else if (f->prev && f->extra > 0) {
+		further = f->lag < fillLost && f->lag + 8 * f->extra > 24;
+		f->lag = f->lag + 8 * f->extra < 24 ? f->lag + 8 * f->extra : 24;
+	} else if (f->prev && f->extra < 0) {
+		f->lag = (f->lag < 24 ? f->lag : 24) + 8 * f->extra;
+		f->lag = f->lag > 0 ? f->lag : 0;
+	} else if (f->prev && f->lag == 24 && f->idle < 4) {
+		f->lag = 16;
+		blank = true;
+	}
+	// Pixels past the block that holds x1. Seven on, the masks a late row takes are all whole, and from
+	// the next row the lag follows from this alone.
+	int const over = cut ? right - 2 * (start + lead + 1) : -1;
+	if (over >= (f->lag ? 23 : 39)) {
+		f->lag = fillLost;
+	} else if (f->full && over >= 7) {
+		f->lag = f->over >= 16 ? 24 : 16;
+	} else if (f->lag == fillLost) {
+		f->lag = 24;
+	}
+	f->full = over >= 7 && f->lag >= 16;
+	f->over = over;
+	for (int i = 0; i < lead; ++i) {
 		fillPush(f, 0);
 	}
-	int const back = f->lag < (int) f->len ? f->lag : (int) f->len;
+	int const lag = f->lag;
+	bool const lost = lag == fillLost || (lastRow && over >= 0 && lag);
+	further = further && lag == 24;
+	// In a run of rows of one block, a short one's buffer gets the next block's masks as well.
+	f->merged = blocks == 1 && f->blocks == 1 && !further && (lag == 24 || (lag == 16 && words <= 5) || (lag == 8 && words == 1));
 	if (ownsRow(r, y)) {
-		uint32_t const row = r->colorAddr + (uint32_t) y * r->colorWidth * 4, rowBytes = r->colorWidth * 4;
-		for (int i = 0; i < clocks; ++i) {
-			uint8_t m = i < back ? f->hist[(f->len - (unsigned) back + (unsigned) i) & 31] : fillMask(x0, x1, i - back, clocks, false);
-			if (i < blank) {
-				m = 0;
+		for (int i = 0; i < words; ++i) {
+			uint8_t m = blank && i < firstBlock ? 0 : fillAt(f, x0, x1, i - lag - (further && i < firstBlock ? 8 : 0), last);
+			if (f->merged) {
+				m |= fillAt(f, x0, x1, i - lag + 8, last);
 			}
-			int const word = start - i;
+			// Nothing follows the last row: its last blocks reach the buffers before they are written out.
+			if (lastRow) {
+				int const later = i - (lag < 24 ? lag : 24) + 8 * blocks;
+				m |= later >= 0 ? fillMask(x0, x1, later, last) : 0;
+			}
+			if (lost || (f->full && i < lag)) {
+				m = 0xFF;
+			}
 			for (int j = 0; j < 8; ++j) {
-				int const b = word * 8 + j;
-				if (m >> j & 1 && b >= 0 && (uint32_t) b < rowBytes) {
+				int const b = (start - i) * 8 + j;
+				if ((m >> j & 1) && b >= 0 && (uint32_t) b < rowBytes) {
 					n->rdram[(row + (uint32_t) b) & (RDRAM_SIZE - 1)] = (uint8_t) (r->fillColor >> ((3 - (b & 3)) * 8));
 				}
 			}
 		}
 	}
-	for (int i = clocks > 32 ? clocks - 32 : 0; i < clocks; ++i) {
-		fillPush(f, fillMask(x0, x1, i, clocks, true));
+	for (int i = last >= 32 ? last - 31 : 0; i <= last; ++i) {
+		fillPush(f, fillMask(x0, x1, i, last));
 	}
+	f->idle = -(lead + last + 1) & 7;
+	for (int i = 0; i < f->idle; ++i) {
+		fillPush(f, 0);
+	}
+	f->extra = (lead + last + 8) / 8 - blocks;
+	f->blocks = blocks;
+	f->prev = true;
 }
 
 // The scissor's right edge takes in its own column in fill and copy modes (libdragon's rdpq, from
@@ -1665,6 +1693,19 @@ void rdpTriangleDepth(const uint64_t* w, int op, int32_t out[4]) {
 	out[1] = a.de[7], out[2] = a.dx[7], out[3] = a.dy[7];
 }
 
+// The last pixel the right major edge reaches on scanline y, not cut by the scissor.
+static int rightBeforeScissor(const struct Edges* t, int y) {
+	int32_t const xh0 = sext((uint32_t) t->xh, 28) >> 1, dxh = sext((uint32_t) t->dxh >> 2, 28) >> 1;
+	int32_t right = INT32_MIN;
+	for (int q = y * 4; q < y * 4 + 4; ++q) {
+		if (q >= t->yh && q < t->yl) {
+			int32_t const xh = sext((uint32_t) xh0 + (uint32_t) (q - (t->yh & ~3)) * (uint32_t) dxh, 27);
+			right = xh > right ? xh : right;
+		}
+	}
+	return right >> 15;
+}
+
 // The attributes on scanline y at pixel *baseX: stepped down the major edge a line at a time, then
 // back along x by the edge's fraction of a pixel (latched on the last sub-scanline when the major
 // edge leans away from the triangle).
@@ -1741,7 +1782,7 @@ static inline __attribute__((always_inline)) void triangleAs(struct N64* n, stru
 		// In fill mode a row takes the fill colour, as a fill rectangle's does (Lemon's FillTriangle).
 		if (cycleType == 3) {
 			if (fillStream) {
-				fillTriangleRow(n, r, &fs, sp.x0, sp.x1, y);
+				fillTriangleRow(n, r, &fs, sp.x0, sp.x1, rightBeforeScissor(&e, y), y, row == end - 1);
 			} else {
 				fillRect(n, r, sp.x0, y, sp.x1, y);
 			}
