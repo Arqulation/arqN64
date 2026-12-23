@@ -1092,6 +1092,32 @@ static void fillRect(struct N64* n, struct RDP* r, int x0, int y0, int x1, int y
 	}
 }
 
+// A triangle's row in fill mode on a 32-bit image whose major edge is on the right, as hardware draws
+// it (snapper64's fill triangles; fill mode is meant for rectangles): a 64-bit word a clock from the
+// word holding x1 leftwards, ceil(length / 2) clocks, with byte masks at both ends. The first word
+// is written from the last byte of x1 on; the last word up to the first byte of its odd pixel when
+// x0 is odd, the whole word when x0 is even and x1 odd, and only its first byte when both are even.
+// A one-pixel row writes nothing. Exact on a triangle's first row; later rows also lose 8-word runs
+// and move those masks on hardware, which isn't modelled.
+static void fillTriangleRow(struct N64* n, struct RDP* r, int x0, int x1, int y) {
+	int const len = x1 - x0 + 1;
+	if (len <= 1 || !ownsRow(r, y)) {
+		return;
+	}
+	int const clocks = (len + 1) / 2, start = x1 >> 1;
+	int const firstLo = (x1 & 1) * 4 + 3, lastHi = x0 & 1 ? 4 : x1 & 1 ? 7 : 0;
+	uint32_t const row = r->colorAddr + (uint32_t) y * r->colorWidth * 4, rowBytes = r->colorWidth * 4;
+	for (int i = 0; i < clocks; ++i) {
+		int const word = start - i, lo = i == 0 ? firstLo : 0, hi = i == clocks - 1 ? lastHi : 7;
+		for (int j = lo; j <= hi; ++j) {
+			int const b = word * 8 + j;
+			if (b >= 0 && (uint32_t) b < rowBytes) {
+				n->rdram[(row + (uint32_t) b) & (RDRAM_SIZE - 1)] = (uint8_t) (r->fillColor >> ((3 - (b & 3)) * 8));
+			}
+		}
+	}
+}
+
 // The scissor's right edge takes in its own column in fill and copy modes (libdragon's rdpq, from
 // hardware).
 static void clipRect(struct RDP* r, int* x0, int* y0, int* x1, int* y1) {
@@ -1642,7 +1668,11 @@ static inline __attribute__((always_inline)) void triangleAs(struct N64* n, stru
 		}
 		// In fill mode a row takes the fill colour, as a fill rectangle's does (Lemon's FillTriangle).
 		if (cycleType == 3) {
-			fillRect(n, r, sp.x0, y, sp.x1, y);
+			if (r->colorSize == 3 && !e.flip) {
+				fillTriangleRow(n, r, sp.x0, sp.x1, y);
+			} else {
+				fillRect(n, r, sp.x0, y, sp.x1, y);
+			}
 			continue;
 		}
 		int32_t row[8];
