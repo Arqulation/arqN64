@@ -862,6 +862,7 @@ uint32_t fpuCycles(int fmt, int func);
 uint8_t busRead8(struct N64*, uint32_t addr);
 uint16_t busRead16(struct N64*, uint32_t addr);
 uint32_t busRead32(struct N64*, uint32_t addr);
+uint32_t busReadEbus(struct N64*, uint32_t addr);
 uint64_t busRead64(struct N64*, uint32_t addr);
 // A CPU store of a byte, halfword or doubleword: RDRAM takes it as it is; the RCP's memories and
 // registers take a word, the whole register shifted to the bytes' place (a doubleword: its upper
