@@ -2403,6 +2403,48 @@ static void timingFrame(struct RDP* r) {
 }
 
 // Every command but the full sync, drawing the rows r owns.
+// The environment colour changed with no pipe sync after a rectangle: the pixels still on their way to the
+// combiner take the new one. From snapper64's hardware pictures (all 7,332 rectangles): a row takes its
+// pixels' clocks (one each, two in 2-cycle mode) and 1 more (3), at least 9, and the change arrives 25
+// clocks before the end of the last row, a clock later for each one before it; the second cycle of
+// 2-cycle mode sees it a clock earlier, so a pixel can have the old colour in its first cycle only.
+static __attribute__((noinline)) void lateEnv(struct N64* n, struct RDP* r, struct Color old) {
+	int x0, y0, x1, y1, cx0, cy0;
+	rectBounds(r, r->late.rect, &cx0, &cy0, &x0, &y0, &x1, &y1);
+	int const step = r->cycleType == 1 ? 2 : 1, across = (x1 - x0 + 1) * step + (step == 2 ? 3 : 1);
+	int const row = across > 9 ? across : 9, from = (y1 - y0 + 1) * row - 25 + r->late.clock++;
+	if (x1 < x0 || y1 < y0 || r->late.clock > 25) {
+		r->late.on = false;
+		return;
+	}
+	struct Stage const first = r->stage[0];
+	struct Stage before = first;
+	const int** inputs[8] = { &before.a.v, &before.b.v, &before.m.v, &before.d.v, &before.alpha[0], &before.alpha[1], &before.alpha[2], &before.alpha[3] };
+	const int *const now = &r->env.r, *const was = &old.r;
+	for (int i = 0; i < 8; ++i) {
+		if (*inputs[i] >= now && *inputs[i] <= now + 3) {
+			*inputs[i] = was + (*inputs[i] - now);
+		}
+	}
+	for (int y = from > row ? y0 + (from - 1) / row : y0; y <= y1; ++y) {
+		if (!ownsRow(r, y)) {
+			continue;
+		}
+		for (int x = x0; x <= x1; ++x) {
+			int const at = (y - y0) * row + (x - x0) * step - from;
+			if (at < 1 - step) {
+				continue;
+			}
+			r->stage[0] = at < 0 ? before : first;
+			struct Pixel* p = &r->pix;
+			*p = (struct Pixel) { .cvg = 8, .cvbit = true };
+			p->z = r->primZ;
+			shadePixel(n, r, x, y, p, r->cycleType, NULL);
+		}
+	}
+	r->stage[0] = first;
+}
+
 static void execute(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 	uint64_t c = w[0];
 	if (op == 0x30 || op == 0x32 || op == 0x33 || op == 0x34 || op == 0x35) {
@@ -2412,6 +2454,9 @@ static void execute(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 		++r->seq;
 	} else {
 		++r->stateGen;
+	}
+	if (op != 0x3B) {
+		r->late.on = false;
 	}
 	switch (op) {
 	case 0x08:
@@ -2500,6 +2545,10 @@ static void execute(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 					shadePixel(n, r, x, y, p, r->cycleType, NULL);
 				}
 			}
+			// Drawn again in part if the environment colour changes before a sync, when that gives what
+			// drawing once would (the GPU renderers don't).
+			r->late.on = !r->imageRead && !r->zCompare && !r->zUpdate && !r->alphaCompare && !r->gpu && !n->glr && !readsLastPixel(r);
+			r->late.rect = c, r->late.clock = 0;
 		}
 		break;
 	}
@@ -2517,9 +2566,14 @@ static void execute(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 		r->primLod = (c >> 32) & 0xFF;
 		r->minLevel = (c >> 40) & 0x1F;
 		break;
-	case 0x3B:
+	case 0x3B: {
+		struct Color const old = r->env;
 		r->env = unpack((uint32_t) c);
+		if (r->late.on) {
+			lateEnv(n, r, old);
+		}
 		break;
+	}
 	case 0x3C:
 		r->combine = c;
 		setupCombiner(r);
@@ -4581,7 +4635,8 @@ void rdpStateLoad(struct N64* n, const struct RDP* saved, bool keepGl) {
 	if (saved && (n->rdp = malloc(sizeof(*n->rdp)))) {
 		// A state loaded before the RDP drew anything still needs the blender's divider.
 		buildBlendDivide();
-		memcpy(n->rdp, saved, sizeof(*n->rdp));
+		memcpy(n->rdp, saved, RDP_SAVED);
+		n->rdp->late.on = false;
 		n->rdp->tmemSource = NULL;
 		n->rdp->renderers = NULL;
 		n->rdp->gpu = NULL;

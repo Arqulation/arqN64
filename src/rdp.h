@@ -4,6 +4,7 @@
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 #pragma once
 
+#include <stddef.h>
 #include "n64.h"
 
 // The RDP's state (rdp.c), shared with the GL renderer (glr.c).
@@ -98,7 +99,16 @@ struct RDP {
 	uint32_t tmemGen;
 	// Bumped by every command but a primitive (the GL renderer's state is the same while it is).
 	uint32_t stateGen;
+
+	// The rectangle still in the pipeline, and the clocks since its last (lateEnv). Last, and not in save
+	// states, which keep their size.
+	struct {
+		uint64_t rect;
+		int clock;
+		bool on;
+	} late;
 };
+#define RDP_SAVED offsetof(struct RDP, late)
 
 // The HLE's corners of a triangle for the GL renderer, beside the RDP triangle they stand for
 // (found by its edge words): depth, texture and shade (bits 0-2), tile (8-10), level (12-14) and
