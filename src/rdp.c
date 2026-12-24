@@ -1104,7 +1104,7 @@ struct FillStream {
 	uint8_t hist[32];
 	unsigned len;
 	// lag: entries the words are behind, a multiple of 8, or fillLost: not even the first mask is left.
-	int lag, extra, blocks;
+	int lag, extra, words;
 	// late: few idle entries follow the end mask in its block. cut: the scissor cut the right side.
 	bool prev, merged, late, cut;
 };
@@ -1148,12 +1148,13 @@ static void fillTriangleRow(struct N64* n, struct RDP* r, struct FillStream* f, 
 	}
 	// The mask blocks past the ones written, the idle entries after the end mask, and whether it came late.
 	int const extra = (lead + last + 8) / 8 - blocks, idle = -(lead + last + 1) & 7;
-	bool const late = idle < 4 || (idle == 4 && (((cut ? right : x1) - x0 + 1) & 1));
+	bool const late = idle < 4 || (idle == 4 && ((((cut ? right : x1) - x0 + 1) & 1) || words <= 7));
 	// The lag, from what the row before left. blank: the first block's masks were used up already.
 	// further: the first block's buffer is the fourth back.
 	bool blank = false, further = false;
 	if (f->merged) {
 		f->lag -= 8;
+		blank = blocks == 2;
 	} else if (f->prev && f->extra > 0) {
 		further = f->lag < fillLost && f->lag + 8 * f->extra > 24;
 		f->lag = f->lag + 8 * f->extra < 24 ? f->lag + 8 * f->extra : 24;
@@ -1193,13 +1194,15 @@ static void fillTriangleRow(struct N64* n, struct RDP* r, struct FillStream* f, 
 	// The first block's entries behind. With four buffers the fourth back is the row's own: a row of three
 	// blocks has filled it again by then, and one of two finds the block before its own.
 	int const firstLag = !further ? lag : blocks == 3 ? 0 : blocks == 2 ? 8 : 32;
-	// In a run of rows of one block, a short one's buffer gets the next block's masks as well.
-	f->merged = blocks == 1 && f->blocks == 1 && !further && (lag == 24 || (lag == 16 && words <= 5) || (lag == 8 && words == 1));
+	// After a short row, a short one of one block is written out late enough that its buffer gets the next
+	// block's masks as well, and a row of two blocks three behind gets the ones two blocks on.
+	f->merged = blocks == 1 && f->prev && f->words <= 7 && !further && (lag == 24 || (lag == 16 && words <= 5) || (lag == 8 && words == 1));
+	bool const both = f->merged || (blocks == 2 && lag == 24 && !cut);
 	if (ownsRow(r, y)) {
 		for (int i = 0; i < words; ++i) {
 			uint8_t m = blank && i < firstBlock ? 0 : fillAt(f, x0, x1, i - (i < firstBlock ? firstLag : lag), last);
-			if (f->merged) {
-				m |= fillAt(f, x0, x1, i - lag + 8, last);
+			if (both) {
+				m |= fillAt(f, x0, x1, i - lag + 8 * blocks, last);
 			}
 			// Nothing follows the last row: all its later blocks reach the buffers before they are written out.
 			if (lastRow) {
@@ -1225,7 +1228,7 @@ static void fillTriangleRow(struct N64* n, struct RDP* r, struct FillStream* f, 
 		fillPush(f, 0);
 	}
 	f->extra = extra;
-	f->blocks = blocks;
+	f->words = words;
 	f->late = late;
 	f->cut = cut;
 	f->prev = true;
