@@ -27,13 +27,14 @@ struct StateHeader {
 	uint32_t version, machine, rdp, hle, audio, has, ram;
 };
 
-// The parts of struct N64 left out, the running machine's kept: compiled code's tables, and the HLE
-// check's counts (N64HLECHECK).
+// The parts of struct N64 left out, the running machine's kept: compiled code's tables, the HLE check's
+// counts (N64HLECHECK) and the RDP's test mode.
 #define PART(first, last) { offsetof(struct N64, first), offsetof(struct N64, last) + sizeof(((struct N64*) 0)->last) }
 static const struct {
 	size_t from, to;
 } notSaved[] = { PART(checkCounts, checkLen), PART(blockPage, blockPage), PART(codeWords, codeWords),
-	             PART(jitTable, jitTable), PART(vpageFilled, vpageFilled), PART(rspTable, rspVariants) };
+	             PART(jitTable, jitTable), PART(vpageFilled, vpageFilled), PART(rspTable, rspVariants),
+	             PART(spans, spans) };
 #define PARTS (sizeof(notSaved) / sizeof(*notSaved))
 
 static size_t machineSize(void) {
@@ -50,7 +51,7 @@ size_t n64StateSize(const struct N64* n) {
 }
 
 static void header(struct StateHeader* h, uint32_t has, uint32_t ram) {
-	*h = (struct StateHeader) { { 'A', 'N', '6', '4' }, STATE_VERSION, sizeof(struct N64), sizeof(struct RDP), (uint32_t) hleStateSize(),
+	*h = (struct StateHeader) { { 'A', 'N', '6', '4' }, STATE_VERSION, offsetof(struct N64, spans), sizeof(struct RDP), (uint32_t) hleStateSize(),
 		                        (uint32_t) audioHleStateSize(), has, ram };
 }
 

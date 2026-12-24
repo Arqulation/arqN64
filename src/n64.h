@@ -162,6 +162,14 @@ struct DP {
 	uint32_t bufBusy, pipeBusy, tmemBusy;
 };
 
+// The RDP's test mode (DPS_TEST_MODE, DPS_BUFTEST_ADDR and _DATA): the span buffer's 32 entries of four
+// words (two of data, the 9th bits, nothing) and how triangles fill it. used: the mode was ever on.
+struct SpanBuffer {
+	uint32_t word[128], latch[2][2], address;
+	int at, pair;
+	bool open, on, used;
+};
+
 struct VI {
 	uint32_t reg[14];
 	uint32_t line;
@@ -567,6 +575,10 @@ struct N64 {
 			uint64_t value;
 		} load[512];
 	} idle;
+
+	// The RDP's test mode and span buffer (rdp.c). Last, and not in save states: only test programs
+	// use it, and states keep their size.
+	struct SpanBuffer spans;
 };
 
 // n64.c

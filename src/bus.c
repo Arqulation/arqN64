@@ -582,6 +582,21 @@ uint32_t busRead32(struct N64* n, uint32_t addr) {
 			return n->dp.tmemBusy > 0xFFFFFF ? 0xFFFFFF : n->dp.tmemBusy;
 		}
 		return 0;
+	case 0x042:
+		switch (addr & 0xF) {
+		case 0x4:
+			return n->spans.on;
+		case 0x8:
+			return n->spans.address;
+		case 0xC:
+			// Of an entry's third word the low byte is there, of its fourth nothing.
+			if (n->spans.on) {
+				uint32_t const at = n->spans.address;
+				rdpWait(n);
+				return (at & 3) == 3 ? 0 : (at & 3) == 2 ? n->spans.word[at] & 0xFF : n->spans.word[at];
+			}
+		}
+		return 0;
 	case 0x043:
 		switch (addr & 0xF) {
 		case 0x0:
@@ -752,6 +767,22 @@ void busWrite32(struct N64* n, uint32_t addr, uint32_t v) {
 			}
 			if (v & 0x200) {
 				n->dp.clockBase = rcpNow(n);
+			}
+			break;
+		}
+		return;
+	case 0x042:
+		switch (addr & 0xF) {
+		case 0x4:
+			n->spans.on = v & 1;
+			n->spans.used |= n->spans.on;
+			break;
+		case 0x8:
+			n->spans.address = v & 0x7F;
+			break;
+		case 0xC:
+			if (n->spans.on) {
+				n->spans.word[n->spans.address] = v;
 			}
 			break;
 		}

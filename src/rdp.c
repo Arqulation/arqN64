@@ -906,7 +906,7 @@ static inline __attribute__((always_inline)) struct Color combinePixel(struct RD
 	return c;
 }
 
-static inline __attribute__((always_inline)) void shadePixel(struct N64* n, struct RDP* r, int x, int y, struct Pixel* p, int cycleType) {
+static inline __attribute__((always_inline)) void shadePixel(struct N64* n, struct RDP* r, int x, int y, struct Pixel* p, int cycleType, struct Color* only) {
 	p->x = x, p->y = y;
 	int z = r->zPrim ? r->primZ : p->z;
 	z = z < 0 ? 0 : z > 0x3FFFF ? 0x3FFFF : z;
@@ -988,7 +988,7 @@ static inline __attribute__((always_inline)) void shadePixel(struct N64* n, stru
 		default:
 			pass = farther && nearer && !max;
 		}
-			if (!pass) {
+			if (!pass && !only) {
 			return;
 		}
 	} else {
@@ -996,10 +996,10 @@ static inline __attribute__((always_inline)) void shadePixel(struct N64* n, stru
 		r->blShiftB = dzEnc < 11 ? 4 : 15 - dzEnc;
 		blend = r->forceBlend || (!overflow && r->antialias);
 	}
-	if (r->alphaCompare && reference < ((r->otherModes >> 1) & 1 ? (int) (pixelNoise(r, x, y, 6) & 255) : r->blend.a)) {
+	if (!only && r->alphaCompare && reference < ((r->otherModes >> 1) & 1 ? (int) (pixelNoise(r, x, y, 6) & 255) : r->blend.a)) {
 		return;
 	}
-	if (r->antialias ? !cvg : !p->cvbit) {
+	if (!only && (r->antialias ? !cvg : !p->cvbit)) {
 		return;
 	}
 	// The blend formula applies when blending, unless the pixel is opaque and the mode rejects
@@ -1034,6 +1034,10 @@ static inline __attribute__((always_inline)) void shadePixel(struct N64* n, stru
 	}
 	int kept = r->cvgDest == 0 ? (blend ? cvg + memCvg : cvg - 1) : r->cvgDest == 1 ? (cvg + memCvg) & 7 : r->cvgDest == 2 ? 7 : memCvg;
 	out.a = (kept & 8 ? 7 : kept & 7) << 5;
+	if (only) {
+		*only = out;
+		return;
+	}
 	writePixel(n, r, x, y, out);
 	if (r->zAddr && r->zUpdate) {
 		zWrite(n, r, x, y, (uint16_t) (zCompress(z) | dzEnc >> 2), dzEnc & 3);
@@ -1495,7 +1499,7 @@ static void textureRect(struct N64* n, struct RDP* r, uint64_t w0, uint64_t w1, 
 				combinePixel(r, p, cycleType);
 				return;
 			}
-			shadePixel(n, r, x, y, p, cycleType);
+			shadePixel(n, r, x, y, p, cycleType, NULL);
 		}
 	}
 }
@@ -1774,10 +1778,46 @@ static void copySpan(struct N64* n, struct RDP* r, int tile, const int32_t* at, 
 	}
 }
 
+// The span buffer as the RDP's test mode shows it (DPS_BUFTEST), worked out from snapper64's hardware
+// buffers: a triangle's pixels go in two to an entry, uncovered ones of its rows too, into a ring of 16
+// entries that starts again with each triangle. Entries are made in twos, four pixels at a multiple of
+// four, each of the two from its own latch: what a row doesn't reach shows what the latch had before.
+static void spanEntry(struct SpanBuffer* b) {
+	const uint32_t* from = b->latch[b->at & 1];
+	uint32_t* e = &b->word[(b->at & 15) * 4];
+	e[0] = from[0], e[1] = from[1];
+	// The 9th bits: both of a pixel's upper halfword when its green is odd, as a 32-bit image's hidden bits.
+	e[2] = (from[0] >> 16 & 1 ? 0xC0 : 0) | (from[1] >> 16 & 1 ? 0x0C : 0);
+	++b->at;
+	b->open = false;
+}
+
+static void spanPixel(struct SpanBuffer* b, int x, struct Color c) {
+	int const pair = x >> 1;
+	if (b->open && b->pair != pair) {
+		spanEntry(b);
+	}
+	if (!b->open && ((b->at ^ pair) & 1)) {
+		spanEntry(b);
+	}
+	b->pair = pair, b->open = true;
+	b->latch[b->at & 1][x & 1] = (uint32_t) c.r << 24 | (uint32_t) c.g << 16 | (uint32_t) c.b << 8 | (uint32_t) c.a;
+}
+
+static void spanRowEnd(struct SpanBuffer* b) {
+	if (b->open) {
+		spanEntry(b);
+	}
+	if (b->at & 1) {
+		spanEntry(b);
+	}
+}
+
 // lastOnly: only the last pixel drawn, combined (rdpLastCombined). triangle() picks a copy with
 // what the primitive has (shade, texture, depth) and its cycle type fixed, cycle -1 for the rest.
+// spans: nothing drawn, every pixel of every row to the span buffer (spanTriangle).
 static inline __attribute__((always_inline)) void triangleAs(struct N64* n, struct RDP* r, const uint64_t* w, int op, bool lastOnly, bool shade,
-                                                               bool tex, bool zbuf, int cycle) {
+                                                               bool tex, bool zbuf, int cycle, struct SpanBuffer* spans) {
 	int const cycleType = cycle >= 0 ? cycle : r->cycleType;
 	int tile = (w[0] >> 48) & 7;
 	struct Edges e = edges(w);
@@ -1796,7 +1836,7 @@ static inline __attribute__((always_inline)) void triangleAs(struct N64* n, stru
 	for (int row = first; row < end; ++row) {
 		int y = lastOnly ? first + end - 1 - row : row;
 		struct Span sp;
-		if ((!lastOnly && !fillStream && !ownsRow(r, y)) || !span(r, &e, y, &sp)) {
+		if ((!lastOnly && !fillStream && !spans && !ownsRow(r, y)) || !span(r, &e, y, &sp)) {
 			continue;
 		}
 		// In fill mode a row takes the fill colour, as a fill rectangle's does (Lemon's FillTriangle).
@@ -1825,7 +1865,7 @@ static inline __attribute__((always_inline)) void triangleAs(struct N64* n, stru
 			int x = lastOnly ? sp.x0 + sp.x1 - column : column;
 			int mask = x * 8 >= inLeft && x * 8 + 6 < inRight ? 0xFF : coverageMask(&sp, x);
 			// A pixel is drawn when any sample is covered with antialiasing, else when the first is.
-			if (!mask || (!r->antialias && !(mask & 1))) {
+			if (!spans && (!mask || (!r->antialias && !(mask & 1)))) {
 				continue;
 			}
 			struct Pixel* p = &r->pix;
@@ -1833,8 +1873,10 @@ static inline __attribute__((always_inline)) void triangleAs(struct N64* n, stru
 			p->cvg = __builtin_popcount((unsigned) mask);
 			p->cvbit = mask & 1;
 			uint32_t dx = (uint32_t) (x - baseX);
-			int xoff, yoff;
-			sampleOffset(mask, &xoff, &yoff);
+			int xoff = 0, yoff = 0;
+			if (!spans || mask) {
+				sampleOffset(mask, &xoff, &yoff);
+			}
 			if (shade) {
 				int c[4];
 				for (int i = 0; i < 4; ++i) {
@@ -1875,7 +1917,16 @@ static inline __attribute__((always_inline)) void triangleAs(struct N64* n, stru
 				combinePixel(r, p, cycleType);
 				return;
 			}
-			shadePixel(n, r, x, y, p, cycleType);
+			if (spans) {
+				struct Color c;
+				shadePixel(n, r, x, y, p, cycleType, &c);
+				spanPixel(spans, x, c);
+				continue;
+			}
+			shadePixel(n, r, x, y, p, cycleType, NULL);
+		}
+		if (spans) {
+			spanRowEnd(spans);
 		}
 	}
 }
@@ -1903,15 +1954,27 @@ static void triangle(struct N64* n, struct RDP* r, const uint64_t* w, int op, bo
 	int const kind = (op & 7) | (!(op & 2) && rdpTexelsUsed(r) ? 2 : 0);
 	bool const shade = op & 4, tex = kind & 2, zbuf = op & 1;
 	if (lastOnly || r->cycleType > 1) {
-		triangleAs(n, r, w, op, lastOnly, shade, tex, zbuf, -1);
+		triangleAs(n, r, w, op, lastOnly, shade, tex, zbuf, -1, NULL);
 		return;
 	}
-#define TRIANGLE_AS(k) case k: triangleAs(n, r, w, op, false, (k) & 4, (k) & 2, (k) & 1, (k) >> 3); return;
+#define TRIANGLE_AS(k) case k: triangleAs(n, r, w, op, false, (k) & 4, (k) & 2, (k) & 1, (k) >> 3, NULL); return;
 	switch (kind | r->cycleType << 3) {
 		TRIANGLE_AS(0) TRIANGLE_AS(1) TRIANGLE_AS(2) TRIANGLE_AS(3) TRIANGLE_AS(4) TRIANGLE_AS(5) TRIANGLE_AS(6) TRIANGLE_AS(7)
 		TRIANGLE_AS(8) TRIANGLE_AS(9) TRIANGLE_AS(10) TRIANGLE_AS(11) TRIANGLE_AS(12) TRIANGLE_AS(13) TRIANGLE_AS(14) TRIANGLE_AS(15)
 	}
 #undef TRIANGLE_AS
+}
+
+// Once a program has used the test mode, each 1- or 2-cycle triangle also goes to the span buffer, on
+// the main thread whatever draws it (whose TMEM is behind with renderer threads: only a textured one's
+// colours differ). Rectangles, fill and copy mode aren't modelled.
+static __attribute__((noinline)) void spanTriangle(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
+	if (r->cycleType >= 2) {
+		return;
+	}
+	rdpWait(n);
+	n->spans.at = 0, n->spans.open = false;
+	triangleAs(n, r, w, op, false, op & 4, op & 2, op & 1, -1, &n->spans);
 }
 
 // ---- Texture loads
@@ -2434,7 +2497,7 @@ static void execute(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 					struct Pixel* p = &r->pix;
 					*p = (struct Pixel) { .cvg = 8, .cvbit = true };
 					p->z = r->primZ;
-					shadePixel(n, r, x, y, p, r->cycleType);
+					shadePixel(n, r, x, y, p, r->cycleType, NULL);
 				}
 			}
 		}
@@ -4340,6 +4403,9 @@ static void command(struct N64* n, struct RDP* r, const uint64_t* w, int op, int
 		if (glrDrew(n, addr, len)) {
 			glrLoadFrom(n, addr, len);
 		}
+	}
+	if (n->spans.used && op >= 0x08 && op <= 0x0F) {
+		spanTriangle(n, r, w, op);
 	}
 	// The GL renderer draws; the RDP keeps the state (texture loads included) and the time.
 	if (n->glr && ((op >= 0x08 && op <= 0x0F) || op == 0x24 || op == 0x25 || op == 0x36)) {
