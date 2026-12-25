@@ -839,8 +839,19 @@ static struct Target* target(struct N64* n, struct Glr* g, uint32_t addr, uint32
 		}
 		t->loadedRows = 0;
 	}
+	// A CPU write above what the GPU drew forgets the rows from there down (forgetRows), the drawn ones too.
+	// Only the GPU has those, so the rows around them load and they stay. All of them now, or the range drawn
+	// would grow over rows that are out of date and take them back to RDRAM.
+	bool const drawn = t->dirtyTo > t->dirtyFrom && t->dirtyTo > t->loadedRows;
+	rows = drawn && rows < t->dirtyTo ? t->dirtyTo : rows;
 	if (rows > t->loadedRows) {
-		loadPixels(n, g, t, t->loadedRows, rows);
+		int const above = drawn ? t->dirtyFrom : rows, below = drawn ? t->dirtyTo : rows;
+		if (above > t->loadedRows) {
+			loadPixels(n, g, t, t->loadedRows, above);
+		}
+		if (rows > below) {
+			loadPixels(n, g, t, below, rows);
+		}
 		t->loadedRows = rows;
 	}
 	return t;
@@ -1303,7 +1314,7 @@ static bool drawState(struct N64* n, struct Glr* g, struct RDP* r, bool textured
 	// No command but primitives since the last: the same state.
 	int primitive = textured | shaded << 1 | (depth != 0) << 2 | tile << 3 | persp << 6 | r->maxLevel << 7 | (depth == 2) << 10 | mask << 11;
 	if (g->fastValid && g->stateSet && g->fastGen == r->stateGen && g->fastKey == primitive &&
-	    (y1 < g->fastRows ? y1 : g->fastRows) <= g->state.target->loadedRows) {
+	    (y1 < g->fastRows ? y1 : g->fastRows) <= g->state.target->loadedRows && g->state.target->dirtyTo <= g->state.target->loadedRows) {
 		return drawRows(n, g, r, g->fastRows, y0, y1);
 	}
 	struct DrawState s;
@@ -2371,6 +2382,10 @@ static void draw(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 		bool uniform = r->colorSize == 3 || (r->colorSize == 2 && (r->fillColor >> 16) == (r->fillColor & 0xFFFF));
 		// The rows it reaches, the scissor's taken off.
 		int end = (y1 >> 2) + 1 < (r->scissorY1 + 3) >> 2 ? (y1 >> 2) + 1 : (r->scissorY1 + 3) >> 2;
+		if (r->cycleType == 3 && end <= y0 >> 2) {
+			// Wholly below the scissor: nothing to draw.
+			return;
+		}
 		if (r->cycleType == 3 && (end > TARGET_ROWS || !uniform)) {
 			if (end > TARGET_ROWS || !fillRows(n, g, r, w, op, y0 >> 2, end)) {
 				glrSync(n);

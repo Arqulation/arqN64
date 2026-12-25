@@ -76,6 +76,10 @@ set(ARQ_N64_LINKER_LANGUAGE CXX)
 add_executable(n64run tools/n64run.c)
 target_link_libraries(n64run n64)
 set_target_properties(n64run PROPERTIES LINKER_LANGUAGE ${ARQ_N64_LINKER_LANGUAGE})
+# A check of the GPU renderer's RDRAM bookkeeping, only built when asked for.
+add_executable(glrfills EXCLUDE_FROM_ALL tools/glrfills.c)
+target_link_libraries(glrfills n64)
+set_target_properties(glrfills PROPERTIES LINKER_LANGUAGE ${ARQ_N64_LINKER_LANGUAGE})
 
 # The libretro core.
 # The Controller Pak manager's font (Inter, OFL) as a C array. The core and the app both compile
