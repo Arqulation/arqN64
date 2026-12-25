@@ -61,13 +61,15 @@ arqulators_spirv(n64 src/shaders/draw.vert src/shaders/draw.frag src/shaders/bli
 # Compute shaders for the GPU RDP (rdp.c) and the GPU VI (n64.c).
 arqulators_spirv(n64 src/shaders/rdp.comp src/shaders/vi.comp src/shaders/gather.comp src/shaders/apply.comp src/shaders/hifill.comp)
 # More draw.frag variants: one that writes the primitive's depth (DEPTH), one that reads the image where
-# it draws (FETCH), one that does both, and one that reads the image and the depth words (WORDS).
+# it draws (FETCH), one that does both, one that reads the image and the depth words (WORDS),
+# and that one with the RDP's own shade steps (SHADE).
 arqulators_spirv(n64 src/shaders/draw.frag DEFINES DEPTH PREFIX depth_)
 arqulators_spirv(n64 src/shaders/draw.vert DEFINES MARK PREFIX mark_)
-arqulators_spirv(n64 src/shaders/draw.vert DEFINES WORDS PREFIX words_)
+arqulators_spirv(n64 src/shaders/draw.vert DEFINES SHADE PREFIX shade_)
 arqulators_spirv(n64 src/shaders/draw.frag DEFINES FETCH PREFIX fetch_)
 arqulators_spirv(n64 src/shaders/draw.frag DEFINES FETCH DEPTH PREFIX fetch_depth_)
 arqulators_spirv(n64 src/shaders/draw.frag DEFINES FETCH WORDS PREFIX fetch_words_)
+arqulators_spirv(n64 src/shaders/draw.frag DEFINES FETCH WORDS SHADE PREFIX fetch_words_shade_)
 # A GPU RDP variant that reads and writes RDRAM and TMEM a byte or halfword at a time (8- and 16-bit
 # storage). Vulkan only.
 arqulators_spirv(n64 src/shaders/rdp.comp DEFINES SMALL_STORAGE PREFIX small_ VULKAN 1.1)
