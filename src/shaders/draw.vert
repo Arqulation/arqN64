@@ -42,9 +42,11 @@ layout(location = 3) flat out ivec4 vEdges0;
 layout(location = 4) flat out ivec4 vEdges1;
 layout(location = 5) flat out ivec4 vDepth;
 #ifdef WORDS
-layout(location = 6) flat out ivec4 vShade0;
-layout(location = 7) flat out ivec4 vShade1;
-layout(location = 8) flat out ivec4 vShade2;
+layout(location = 6) flat out uvec4 vShadeAt;
+layout(location = 7) flat out uvec4 vShadeRow;
+layout(location = 8) flat out uvec4 vShadeX;
+layout(location = 9) flat out uvec4 vShadeBack;
+layout(location = 10) flat out uvec4 vShadeDown;
 #endif
 #endif
 
@@ -53,9 +55,15 @@ void main() {
 #ifdef WORDS
 	vec2 aTex = intBitsToFloat(aTexSeq.xy);
 	uvec2 aSeq = uvec2(aTexSeq.zw);
-	vShade0 = aShade0;
-	vShade1 = aShade1;
-	vShade2 = aShade2;
+	// rdpTriangleShade's words taken apart, and rdp.c rowAttributes' correction for where the edge is.
+	uvec4 a = uvec4(aShade0), b = uvec4(aShade1), c = uvec4(aShade2);
+	vShadeAt = a;
+	vShadeRow = b & 0x7FFFFFFu;
+	vShadeX = ((a >> 25) << 5) | ((b >> 27) << 12) | ((c >> 18) << 17) | (((uvec4(aEdges1.w) >> uvec4(20, 21, 22, 23)) & 1u) << 31);
+	uvec4 dy = (c & 0x3FFFFu) << 9, deh = vShadeRow & ~0x1FFu;
+	bool offset = ((aEdges1.w & 0x10000) != 0) == (aEdges0.y < 0);
+	vShadeBack = offset ? deh - (deh >> 2) - dy + (dy >> 2) : uvec4(0u);
+	vShadeDown = dy >> 14;
 #else
 	vShade = aShade;
 #endif

@@ -87,10 +87,13 @@ layout(location = 4) flat in ivec4 vEdges1;
 // down
 layout(location = 5) flat in ivec4 vDepth;
 #ifdef WORDS
-// Its shade (rdpTriangleShade)
-layout(location = 6) flat in ivec4 vShade0;
-layout(location = 7) flat in ivec4 vShade1;
-layout(location = 8) flat in ivec4 vShade2;
+// Its shade (rdpTriangleShade): the value at row 0, its steps down the major edge and across, the correction
+// to the edge, and the step down for the samples
+layout(location = 6) flat in uvec4 vShadeAt;
+layout(location = 7) flat in uvec4 vShadeRow;
+layout(location = 8) flat in uvec4 vShadeX;
+layout(location = 9) flat in uvec4 vShadeBack;
+layout(location = 10) flat in uvec4 vShadeDown;
 #endif
 
 layout(location = 0) out vec4 color;
@@ -508,21 +511,13 @@ int pixelDepth(ivec2 at) {
 // past its 9 bits comes round again, and of those 256 to 383 show as 255 and the rest above as 0.
 vec4 pixelShade(ivec2 at) {
 	ivec2 p = ivec2(gl_FragCoord.xy);
-	uvec4 a = uvec4(vShade0), b = uvec4(vShade1), c = uvec4(vShade2);
-	uvec4 de = b & 0x7FFFFFFu, dy = (c & 0x3FFFFu) << 9;
-	uvec4 dx = ((a >> 25) << 5) | ((b >> 27) << 12) | ((c >> 18) << 17) | (((uvec4(vEdges1.w) >> uvec4(20, 21, 22, 23)) & 1u) << 31);
 	int dh = vEdges0.y;
 	bool offset = ((vEdges1.w & 0x10000) != 0) == (dh < 0);
 	int xh = int(uint(vEdges0.x) + uint(p.y << 2) * uint(dh) + (offset ? 3u * uint(dh) : 0u));
-	uvec4 diff = uvec4(0u);
-	if (offset) {
-		uvec4 deh = de & ~0x1FFu;
-		diff = deh - (deh >> 2) - dy + (dy >> 2);
-	}
-	uvec4 row = (((a + uint(p.y) * de) & ~0x1FFu) + diff - uint((xh >> 7) & 0xFF) * (uvec4(ivec4(dx) >> 8) & ~1u)) & ~0x3FFu;
-	uvec4 v = row + dx * uint(p.x - (xh >> 15));
-	ivec4 s = ivec4(((((v >> 14) << 2) + uint(at.x) * (dx >> 14) + uint(at.y) * (dy >> 14)) >> 4) & 0x1FFu);
-	return vec4(mix(mix(s, ivec4(255), greaterThan(s, ivec4(255))), ivec4(0), greaterThan(s, ivec4(383)))) / 255.0;
+	uvec4 row = (((vShadeAt + uint(p.y) * vShadeRow) & ~0x1FFu) + vShadeBack - uint((xh >> 7) & 0xFF) * (uvec4(ivec4(vShadeX) >> 8) & ~1u)) & ~0x3FFu;
+	uvec4 v = row + vShadeX * uint(p.x - (xh >> 15));
+	ivec4 s = ivec4(((((v >> 14) << 2) + uint(at.x) * (vShadeX >> 14) + uint(at.y) * vShadeDown) >> 4) & 0x1FFu);
+	return vec4(mix(min(s, ivec4(255)), ivec4(0), greaterThan(s, ivec4(383)))) / 255.0;
 }
 #endif
 
