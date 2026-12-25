@@ -1575,8 +1575,9 @@ static void coverEdges(struct Glr* g, const struct RDP* r, const uint64_t* w, in
 // the outline holds the top-left corner of any pixel with a sample inside, and that corner is where
 // triangle() has the GPU test the pixel. Returns up to 12 points (each edge moved out, long spikes cut
 // off), or 0 for none. Without antialiasing only the corner itself is sampled (s is 0), and eps leaves that to
-// draw.frag where the GPU's rasterizer would decide it otherwise.
-static int coverOutline(const uint64_t* w, float s, float eps, float out[12][2]) {
+// draw.frag where the GPU's rasterizer would decide it otherwise. The spikes may reach over past the bounds: cutting
+// each corner there makes a triangle three or four, and draw.frag drops the pixels outside anyway.
+static int coverOutline(const uint64_t* w, float s, float eps, float over, float out[12][2]) {
 	#define FIX(v) ((float) (int32_t) (v) / 65536.0f)
 	float const y1 = (float) signedBits((uint32_t) w[0] & 0x3FFF, 14) / 4, y3 = (float) signedBits((uint32_t) (w[0] >> 32) & 0x3FFF, 14) / 4;
 	float const ym = (float) signedBits((uint32_t) (w[0] >> 16) & 0x3FFF, 14) / 4, y2 = ym < y1 ? y1 : ym > y3 ? y3 : ym;
@@ -1643,7 +1644,7 @@ static int coverOutline(const uint64_t* w, float s, float eps, float out[12][2])
 	}
 	for (int side = 0; side < 4; ++side) {
 		int const a = side & 1;
-		float const limit = side < 2 ? lo[a] - s - eps : hi[a] + eps;
+		float const limit = side < 2 ? lo[a] - s - eps - over : hi[a] + eps + over;
 		float kept[12][2];
 		int kc = 0;
 		for (int i = 0; i < count && kc < 11; ++i) {
@@ -1785,12 +1786,23 @@ static int sealOutline(const struct GlrCorners* q, float d, float out[6][10]) {
 static bool triangle(struct N64* n, struct Glr* g, struct RDP* r, const struct GlrCorners* q) {
 	int const scale = g->depthImage && g->stateSet ? g->state.target->scale : scaleFor(g, r->colorWidth);
 	float grown[12][2];
-	int const grownCount = g->cover && r->cycleType < 2 && !g->depthImage
-	                           ? coverOutline(q->edges, r->antialias ? 0.75f / (float) scale : 0, 1.0f / (16.0f * (float) scale), grown)
-	                           : 0;
+	float const reach = r->antialias ? 0.75f / (float) scale : 0, eps = 1.0f / (16.0f * (float) scale);
+	int grownCount = g->cover && r->cycleType < 2 && !g->depthImage ? coverOutline(q->edges, reach, eps, 1, grown) : 0;
 	float const ex1 = q->v[1][0] - q->v[0][0], ey1 = q->v[1][1] - q->v[0][1], ex2 = q->v[2][0] - q->v[0][0], ey2 = q->v[2][1] - q->v[0][1];
 	float const area = ex1 * ey2 - ex2 * ey1;
 	bool const grow = grownCount && fabsf(area) > 1e-6f;
+	// Not over where the depth or 1/w would run out there.
+	for (int i = 0; grow && i < grownCount; ++i) {
+		float const px = grown[i][0] - q->v[0][0], py = grown[i][1] - q->v[0][1];
+		float const b1 = (px * ey2 - ex2 * py) / area, b2 = (ex1 * py - px * ey1) / area;
+		float const z = q->v[0][2] + b1 * (q->v[1][2] - q->v[0][2]) + b2 * (q->v[2][2] - q->v[0][2]);
+		float const invW = q->v[0][3] + b1 * (q->v[1][3] - q->v[0][3]) + b2 * (q->v[2][3] - q->v[0][3]);
+		float const least = fminf(q->v[0][3], fminf(q->v[1][3], q->v[2][3]));
+		if (invW < least * 0.5f || (!g->depthWords && (z < 0 || z > 1))) {
+			grownCount = coverOutline(q->edges, reach, eps, 0, grown);
+			break;
+		}
+	}
 	// Opaque ones sealed: one that blends with the image would show twice where they overlap.
 	float outline[6][10];
 	const uint8_t* last = r->blendSel[r->cycleType == 1 ? 1 : 0];
