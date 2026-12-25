@@ -1693,6 +1693,11 @@ static struct Attributes attributes(const uint64_t* w, int op) {
 	for (int part = 0; part < 2; ++part) {
 		bool on = part == 0 ? op & 4 : op & 2;
 		if (!on) {
+			// With no shade coefficients the command's first word stands for each of their words.
+			for (int i = 0; part == 0 && i < 4; ++i) {
+				uint32_t const half = (w[0] >> (48 - i * 16)) & 0xFFFF;
+				a.v[i] = a.dx[i] = a.de[i] = a.dy[i] = (int32_t) (half << 16 | half);
+			}
 			continue;
 		}
 		for (int i = 0; i < (part == 0 ? 4 : 3); ++i) {
@@ -1949,10 +1954,29 @@ bool rdpTexelsUsed(const struct RDP* r) {
 	return used;
 }
 
-// A triangle without texture coefficients still runs the texture unit, at S, T and W of zero.
+static bool shadeUsed(const struct RDP* r) {
+	uint64_t const c = r->combine;
+	int const rgb[6] = { (c >> 52) & 15, (c >> 37) & 15, (c >> 28) & 15, (c >> 24) & 15, (c >> 15) & 7, (c >> 6) & 7 };
+	int const rgbC[2] = { (c >> 47) & 31, (c >> 32) & 31 };
+	int const alpha[8] = { (c >> 44) & 7, (c >> 21) & 7, (c >> 12) & 7, (c >> 3) & 7, (c >> 41) & 7, (c >> 18) & 7, (c >> 9) & 7, c & 7 };
+	bool used = r->blendSel[0][1] == 2 || r->blendSel[1][1] == 2;
+	for (int i = 0; i < 6; ++i) {
+		used |= rgb[i] == 4;
+	}
+	for (int i = 0; i < 2; ++i) {
+		used |= rgbC[i] == 4 || rgbC[i] == 11;
+	}
+	for (int i = 0; i < 8; ++i) {
+		used |= alpha[i] == 4;
+	}
+	return used;
+}
+
+// A triangle without texture coefficients still runs the texture unit, at S, T and W of zero, and one
+// without shade coefficients still has a shade, from its first word (attributes; snapper64's 64 pictures).
 static void triangle(struct N64* n, struct RDP* r, const uint64_t* w, int op, bool lastOnly) {
-	int const kind = (op & 7) | (!(op & 2) && rdpTexelsUsed(r) ? 2 : 0);
-	bool const shade = op & 4, tex = kind & 2, zbuf = op & 1;
+	int const kind = (op & 7) | (!(op & 2) && rdpTexelsUsed(r) ? 2 : 0) | (!(op & 4) && shadeUsed(r) ? 4 : 0);
+	bool const shade = kind & 4, tex = kind & 2, zbuf = op & 1;
 	if (lastOnly || r->cycleType > 1) {
 		triangleAs(n, r, w, op, lastOnly, shade, tex, zbuf, -1, NULL);
 		return;
@@ -1974,7 +1998,7 @@ static __attribute__((noinline)) void spanTriangle(struct N64* n, struct RDP* r,
 	}
 	rdpWait(n);
 	n->spans.at = 0, n->spans.open = false;
-	triangleAs(n, r, w, op, false, op & 4, op & 2, op & 1, -1, &n->spans);
+	triangleAs(n, r, w, op, false, (op & 4) || shadeUsed(r), op & 2, op & 1, -1, &n->spans);
 }
 
 // ---- Texture loads
