@@ -3406,7 +3406,7 @@ static int gpuFeatures(struct RDP* r, int op, int tile) {
 	bool tex;
 	if (op >= 0x08 && op <= 0x0F) {
 		tex = (op & 2) || rdpTexelsUsed(r);
-		f |= F_TRI | (op & 4 ? F_SHADE : 0) | (op & 1 ? F_ZTRI : 0) | (tex && ((m >> 51) & 1) ? F_PERSP : 0);
+		f |= F_TRI | ((op & 4) || rdpShadeUsed(r) ? F_SHADE : 0) | (op & 1 ? F_ZTRI : 0) | (tex && ((m >> 51) & 1) ? F_PERSP : 0);
 	} else if (op == 0x24 || op == 0x25) {
 		f |= F_TEXRECT | (r->cycleType == 2 ? F_COPY : 0);
 		tex = true;
@@ -3671,6 +3671,12 @@ static bool gpuTriangle(struct Gpu* g, struct RDP* r, const uint64_t* w, int op,
 			t[29 + i] = (int32_t) ((uint32_t) ((w[idx + 5] >> sh) & 0xFFFF) << 16 | (uint32_t) ((w[idx + 7] >> sh) & 0xFFFF));
 		}
 		idx += 8;
+	} else if (rdpShadeUsed(r)) {
+		// Shade the command doesn't bring is made of its first word (attributes).
+		struct Attributes const a = attributes(w, op);
+		for (int i = 0; i < 4; ++i) {
+			t[13 + i] = a.v[i], p[11 + i] = a.dx[i], t[17 + i] = a.de[i], t[29 + i] = a.dy[i];
+		}
 	}
 	if (tex) {
 		for (int i = 0; i < 3; ++i) {
@@ -3698,7 +3704,7 @@ static bool gpuTriangle(struct Gpu* g, struct RDP* r, const uint64_t* w, int op,
 	if (!tex && rdpTexelsUsed(r)) {
 		memset(&p[15], 0, 6 * sizeof(p[0]));
 	}
-	p[10] = (op & 7) | (rdpTexelsUsed(r) ? 2 : 0);
+	p[10] = (op & 7) | (rdpTexelsUsed(r) ? 2 : 0) | (rdpShadeUsed(r) ? 4 : 0);
 	g->rowCount += GPU_TRI_SIZE;
 	return true;
 }
