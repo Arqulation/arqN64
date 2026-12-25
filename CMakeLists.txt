@@ -64,6 +64,7 @@ arqulators_spirv(n64 src/shaders/rdp.comp src/shaders/vi.comp src/shaders/gather
 # it draws (FETCH), one that does both, and one that reads the image and the depth words (WORDS).
 arqulators_spirv(n64 src/shaders/draw.frag DEFINES DEPTH PREFIX depth_)
 arqulators_spirv(n64 src/shaders/draw.vert DEFINES MARK PREFIX mark_)
+arqulators_spirv(n64 src/shaders/draw.vert DEFINES WORDS PREFIX words_)
 arqulators_spirv(n64 src/shaders/draw.frag DEFINES FETCH PREFIX fetch_)
 arqulators_spirv(n64 src/shaders/draw.frag DEFINES FETCH DEPTH PREFIX fetch_depth_)
 arqulators_spirv(n64 src/shaders/draw.frag DEFINES FETCH WORDS PREFIX fetch_words_)

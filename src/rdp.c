@@ -1722,6 +1722,24 @@ void rdpTriangleDepth(const uint64_t* w, int op, int32_t out[4]) {
 	out[1] = a.de[7], out[2] = a.dx[7], out[3] = a.dy[7];
 }
 
+// The shade's 9 bits come from bits 16 to 24 of its value, and a sample's offset and the edge's correction
+// shift the steps right by two, so 25 bits of the start and 27 of the steps down matter. The step across also
+// counts shifted right by eight, times the edge's fraction, so all of its bits but the low 5 do. DxDy's low 9
+// are never used.
+uint32_t rdpTriangleShade(const uint64_t* w, int op, uint32_t out[12]) {
+	struct Attributes a = attributes(w, op);
+	struct Edges e = edges(w);
+	uint32_t top = 0;
+	for (int i = 0; i < 4; ++i) {
+		uint32_t const start = (uint32_t) a.v[i] - (uint32_t) (e.yh >> 2) * (uint32_t) a.de[i], dx = (uint32_t) a.dx[i] >> 5;
+		out[i] = (start & 0x1FFFFFF) | dx << 25;
+		out[4 + i] = ((uint32_t) a.de[i] & 0x7FFFFFF) | dx >> 7 << 27;
+		out[8 + i] = ((uint32_t) a.dy[i] >> 9 & 0x3FFFF) | dx >> 12 << 18;
+		top |= dx >> 26 << i;
+	}
+	return top;
+}
+
 // The last pixel the right major edge reaches on scanline y, not cut by the scissor.
 static int rightBeforeScissor(const struct Edges* t, int y) {
 	int32_t const xh0 = sext((uint32_t) t->xh, 28) >> 1, dxh = sext((uint32_t) t->dxh >> 2, 28) >> 1;
@@ -1954,7 +1972,7 @@ bool rdpTexelsUsed(const struct RDP* r) {
 	return used;
 }
 
-static bool shadeUsed(const struct RDP* r) {
+bool rdpShadeUsed(const struct RDP* r) {
 	uint64_t const c = r->combine;
 	int const rgb[6] = { (c >> 52) & 15, (c >> 37) & 15, (c >> 28) & 15, (c >> 24) & 15, (c >> 15) & 7, (c >> 6) & 7 };
 	int const rgbC[2] = { (c >> 47) & 31, (c >> 32) & 31 };
@@ -1975,7 +1993,7 @@ static bool shadeUsed(const struct RDP* r) {
 // A triangle without texture coefficients still runs the texture unit, at S, T and W of zero, and one
 // without shade coefficients still has a shade, from its first word (attributes; snapper64's 64 pictures).
 static void triangle(struct N64* n, struct RDP* r, const uint64_t* w, int op, bool lastOnly) {
-	int const kind = (op & 7) | (!(op & 2) && rdpTexelsUsed(r) ? 2 : 0) | (!(op & 4) && shadeUsed(r) ? 4 : 0);
+	int const kind = (op & 7) | (!(op & 2) && rdpTexelsUsed(r) ? 2 : 0) | (!(op & 4) && rdpShadeUsed(r) ? 4 : 0);
 	bool const shade = kind & 4, tex = kind & 2, zbuf = op & 1;
 	if (lastOnly || r->cycleType > 1) {
 		triangleAs(n, r, w, op, lastOnly, shade, tex, zbuf, -1, NULL);
@@ -1998,7 +2016,7 @@ static __attribute__((noinline, cold)) void spanTriangle(struct N64* n, struct R
 	}
 	rdpWait(n);
 	n->spans.at = 0, n->spans.open = false;
-	triangleAs(n, r, w, op, false, (op & 4) || shadeUsed(r), op & 2, op & 1, -1, &n->spans);
+	triangleAs(n, r, w, op, false, (op & 4) || rdpShadeUsed(r), op & 2, op & 1, -1, &n->spans);
 }
 
 // ---- Texture loads
