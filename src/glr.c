@@ -1800,6 +1800,13 @@ static int sealOutline(const struct GlrCorners* q, float d, float out[6][10]) {
 	return count;
 }
 
+// Whether triangle() draws a triangle over its grown outline (coverOutline). Antialiased ones need it for the
+// samples. Without antialiasing only triangles that read a shade they don't bring are grown, for the edges the RDP
+// gives them: growing them all took up to 6% of a game's speed and changed next to nothing in its pictures.
+static bool growsTriangle(const struct Glr* g, const struct RDP* r, bool shaded) {
+	return g->cover && r->cycleType < 2 && (r->antialias || (g->shadeWords && !shaded && rdpShadeUsed(r)));
+}
+
 // Draws the HLE's triangle from its corners. With the coverage model, an antialiased triangle is drawn
 // over its RDP outline grown by a pixel's samples (coverOutline; draw.frag keeps the pixels with a sample
 // inside), taking its values from the corners' planes. It returns true in that case, meaning the parts of
@@ -1808,7 +1815,7 @@ static bool triangle(struct N64* n, struct Glr* g, struct RDP* r, const struct G
 	int const scale = g->depthImage && g->stateSet ? g->state.target->scale : scaleFor(g, r->colorWidth);
 	float grown[12][2];
 	float const reach = r->antialias ? 0.75f / (float) scale : 0, eps = 1.0f / (16.0f * (float) scale);
-	int grownCount = g->cover && r->cycleType < 2 && !g->depthImage ? coverOutline(q->edges, reach, eps, 1, grown) : 0;
+	int grownCount = !g->depthImage && growsTriangle(g, r, q->flags & 4) ? coverOutline(q->edges, reach, eps, 1, grown) : 0;
 	float const ex1 = q->v[1][0] - q->v[0][0], ey1 = q->v[1][1] - q->v[0][1], ex2 = q->v[2][0] - q->v[0][0], ey2 = q->v[2][1] - q->v[0][1];
 	float const area = ex1 * ey2 - ex2 * ey1;
 	bool const grow = grownCount && fabsf(area) > 1e-6f;
@@ -2401,7 +2408,7 @@ static void draw(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 		}
 		// Otherwise the parts are drawn in order, and they overlap where the outline isn't convex. When
 		// the largest part's outline couldn't grow, that part is drawn already.
-		bool const grows = count && g->cover && r->cycleType < 2;
+		bool const grows = count && growsTriangle(g, r, op & 4);
 		if (!grows || !triangle(n, g, r, &raw[largest])) {
 			for (int i = 0; i < count; ++i) {
 				if (!grows || i != largest) {
