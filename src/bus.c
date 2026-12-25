@@ -684,8 +684,9 @@ void busWrite32(struct N64* n, uint32_t addr, uint32_t v) {
 		}
 		n->dirtyPages[addr >> 12] = 0;
 		put32(&n->rdram[addr & ~3u], v);
-		n->hidden[(addr & ~3u) >> 1] = v >> 16 & 1 ? 3 : 0;
-		n->hidden[(addr & ~3u) >> 1 | 1] = v & 1 ? 3 : 0;
+		uint8_t* const hidden = &n->hidden[(addr & ~3u) >> 1];
+		uint32_t const bits = (v & 0x10001) * 3;
+		hidden[0] = (uint8_t) (bits >> 16), hidden[1] = (uint8_t) bits;
 		return;
 	}
 	if (addr >= 0x04000000 && addr < 0x04040000) {

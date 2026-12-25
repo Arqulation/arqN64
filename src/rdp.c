@@ -1992,7 +1992,7 @@ static void triangle(struct N64* n, struct RDP* r, const uint64_t* w, int op, bo
 // Once a program has used the test mode, each 1- or 2-cycle triangle also goes to the span buffer, on
 // the main thread whatever draws it (whose TMEM is behind with renderer threads: only a textured one's
 // colours differ). Rectangles, fill and copy mode aren't modelled.
-static __attribute__((noinline)) void spanTriangle(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
+static __attribute__((noinline, cold)) void spanTriangle(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 	if (r->cycleType >= 2) {
 		return;
 	}
@@ -2432,7 +2432,7 @@ static void timingFrame(struct RDP* r) {
 // pixels' clocks (one each, two in 2-cycle mode) and 1 more (3), at least 9, and the change arrives 25
 // clocks before the end of the last row, a clock later for each one before it; the second cycle of
 // 2-cycle mode sees it a clock earlier, so a pixel can have the old colour in its first cycle only.
-static __attribute__((noinline)) void lateEnv(struct N64* n, struct RDP* r, struct Color old) {
+static __attribute__((noinline, cold)) void lateEnv(struct N64* n, struct RDP* r, struct Color old) {
 	int x0, y0, x1, y1, cx0, cy0;
 	rectBounds(r, r->late.rect, &cx0, &cy0, &x0, &y0, &x1, &y1);
 	int const step = r->cycleType == 1 ? 2 : 1, across = (x1 - x0 + 1) * step + (step == 2 ? 3 : 1);
