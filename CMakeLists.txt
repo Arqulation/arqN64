@@ -7,6 +7,13 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 if(NOT CMAKE_BUILD_TYPE)
 	set(CMAKE_BUILD_TYPE Release)
 endif()
+# Some distributions' toolchain files empty the release flags, which leaves no optimisation at all and
+# half the speed. A Debug build, or any -O level already given, is left alone.
+string(TOUPPER "${CMAKE_BUILD_TYPE}" ARQ_N64_BUILD_TYPE)
+if(NOT ARQ_N64_BUILD_TYPE STREQUAL "DEBUG" AND NOT " ${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${ARQ_N64_BUILD_TYPE}}" MATCHES " -O")
+	message(STATUS "No optimisation level given: building with -O3")
+	add_compile_options($<$<COMPILE_LANGUAGE:C>:-O3>)
+endif()
 # No fused multiply-adds: the FPU and RDP must round the same on every host.
 add_compile_options(-Wall -Wextra -Wno-unused-parameter -ffp-contract=off -fno-math-errno)
 # GCC 10's SLP vectorizer copies struct N64's misaligned arrays with aligned SSE moves (state loads crash).
