@@ -2518,6 +2518,15 @@ static void draw(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 	if (!drawState(n, g, r, true, false, r->zAddr ? 2 : 0, tile, false, false, y0, y1 + 1)) {
 		return;
 	}
+	if (g->state.target->scale == 1) {
+		// S and T at the image's corner and their steps, in 1/1024 of a texel, for draw.frag to step as the
+		// RDP does: a GPU's interpolation can land just short of a texel (Mali, further right in the image).
+		// They go in the edges, which a rectangle doesn't have; edge 6 below zero tells, with flip in bit 0.
+		int const ds = (int16_t) (d >> 16) / (r->cycleType == 2 ? 4 : 1), dt = (int16_t) d;
+		g->edge[0] = (int16_t) (d >> 48) * 32 - (flip ? cy0 : cx0) * ds, g->edge[1] = ds;
+		g->edge[2] = (int16_t) (d >> 32) * 32 - (flip ? cx0 : cy0) * dt, g->edge[3] = dt;
+		g->edge[6] = (int32_t) (0x80000000u | flip);
+	}
 	rectangle(g, (float) x0, (float) y0, (float) (x1 + 1), (float) (y1 + 1), (float) r->primZ / 0x3FFFF, ss, ts, flip);
 }
 
