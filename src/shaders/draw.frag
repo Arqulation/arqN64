@@ -810,6 +810,8 @@ void main() {
 		color.a = float(kept * 32 + 16) / 255.0;
 #ifdef WORDS
 		if ((zFlags & 2u) != 0u) wordOut = uvec4(uint(zCompress(z) | dzEnc >> 2) | uint(dzEnc & 3) << 16u);
+		// Kept by a draw that only compares, where glr.c's wordsBack leaves the target on.
+		else if ((zFlags & 1u) != 0u) wordOut = subpassLoad(words);
 #endif
 		return;
 	}

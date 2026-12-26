@@ -178,6 +178,8 @@ struct Glr {
 	// draw.frag tests and writes depth the RDP's way there, not with the GPU's depth (depthWords).
 	GfxTexture* words;
 	bool depthWords;
+	// Whether a draw that only compares depth writes the depth words back (Mali's GL).
+	bool wordsBack;
 	// The target whose pass is open (being drawn into, with the depth), or NULL.
 	struct Target* pass;
 	// The target giving rows back for a read while it keeps them (glrTouched): its own write to
@@ -505,12 +507,12 @@ static const struct GfxLayout* layoutOf(const struct Glr* g) {
 }
 
 // What a draw does with the depth: the GPU's depth test, or with the depth words draw.frag's own. A draw
-// that doesn't write the words leaves them as they are.
+// that doesn't write the words has them masked off, or with wordsBack writes back what it read.
 static void depthState(const struct Glr* g, uint32_t flags, struct GfxState* s) {
 	if (g->depthWords && (flags & CVG_ON)) {
 		s->depthTest = s->depthWrite = false;
 	}
-	s->noTargets = g->depthWords && !(flags & CVG_Z_UPDATE) ? 2 : 0;
+	s->noTargets = g->depthWords && !(flags & (CVG_Z_UPDATE | (g->wordsBack ? CVG_Z_COMPARE : 0))) ? 2 : 0;
 }
 
 // The state a key is most likely drawn with (blend as its modes say, depth tested and written), used to
@@ -3016,6 +3018,9 @@ struct Glr* glrCreate(struct N64* n) {
 	// shade it steps (hle.c triangle's lean ones).
 	const char* words = settingOf(n, "N64_GL_DEPTH_WORDS");
 	g->depthWords = g->cover && g->scale == 1 && !n->fle && !(words && *words == '0');
+	// Mali's GL gives the shader wrong words from a target that is masked off, so a draw that only compares
+	// depth writes them back there. The Pi's GPU (V3D) draws wrong if it does.
+	g->wordsBack = g->depthWords && caps->gl && strstr(caps->renderer, "Mali");
 	// The RDP's own shade steps take 16 more varyings than colours do. On the Pi's GPU (V3D) that leaves too few
 	// registers for four threads: most of these shaders run with two, and games lost 6 to 8% of their speed.
 	const char* shadeWords = settingOf(n, "N64_GL_SHADE_WORDS");
