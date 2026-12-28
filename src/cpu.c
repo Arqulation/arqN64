@@ -733,11 +733,33 @@ bool cpuCodeAddress(struct N64* n, uint64_t vaddr, uint32_t* paddr) {
 	return lo & 2;
 }
 
-// In 32-bit addressing, an address must be a 32-bit one sign-extended.
+// An address that isn't a 32-bit one sign-extended, in 32-bit addressing (Accu64, from hardware). The TLB
+// compares all of it, except in user mode, which takes the low word; an unmapped segment is an error.
+static __attribute__((noinline, cold)) bool addressWide(struct N64* n, uint64_t vaddr, int align, bool store, uint32_t* paddr) {
+	struct CPU* c = &n->cpu;
+	bool const user = cpuMode(c) == MODE_USER;
+	uint64_t const low = (uint64_t) (int64_t) (int32_t) vaddr;
+	bool ok = false;
+	if (!(vaddr & (align - 1)) && (user || segmentOf(c, low, paddr) == SEG_MAPPED)) {
+		ok = translate(n, user ? low : vaddr, store, paddr);
+	} else {
+		faultAddress(c, user ? low : vaddr);
+		cpuException(n, store ? EXC_ADES : EXC_ADEL, 0);
+	}
+	if (!ok && user) {
+		c->cop0[CP0_BADVADDR] = vaddr & 0x3FFFFF00FFFFFFFFull;
+	}
+	return ok;
+}
+
+// In 32-bit addressing, an address is a 32-bit one sign-extended.
 static bool address(struct N64* n, uint64_t vaddr, int align, bool store, uint32_t* paddr) {
+	if (__builtin_expect(!n->compat && (uint64_t) (int64_t) (int32_t) vaddr != vaddr, 0) && !cpuWide(&n->cpu)) {
+		return addressWide(n, vaddr, align, store, paddr);
+	}
 	if ((vaddr & (align - 1)) && n->compat) {
 		vaddr &= ~(uint64_t) (align - 1);
-	} else if ((vaddr & (align - 1)) || (!n->compat && (uint64_t) (int64_t) (int32_t) vaddr != vaddr && !cpuWide(&n->cpu))) {
+	} else if (vaddr & (align - 1)) {
 		faultAddress(&n->cpu, vaddr);
 		cpuException(n, store ? EXC_ADES : EXC_ADEL, 0);
 		return false;
@@ -1205,6 +1227,28 @@ static bool store(struct N64* n, uint64_t vaddr, int size, uint64_t v) {
 	return true;
 }
 
+// DIV by a divisor that isn't a 32-bit one sign-extended: the quotient. The divider goes one bit of the
+// dividend at a time through a 67-bit remainder, adding the divisor back after a step that went below
+// zero and subtracting it after one that didn't (Accu64, from hardware).
+static uint32_t divideWide(int32_t dividend, uint64_t divisor) {
+	unsigned __int128 const mask = ((unsigned __int128) 1 << 67) - 1;
+	bool const negative = (dividend < 0) != ((divisor >> 31) & 1);
+	uint32_t const a = dividend < 0 ? 0u - (uint32_t) dividend : (uint32_t) dividend;
+	uint64_t const magnitude = divisor & 0x80000000u ? 0 - divisor : divisor;
+	unsigned __int128 const d = (unsigned __int128) (__int128) (int64_t) magnitude & mask;
+	unsigned __int128 rest = 0;
+	uint32_t q = 0;
+	bool subtract = true;
+	for (int bit = 31; bit >= 0; --bit) {
+		rest = ((rest << 1) | ((a >> bit) & 1)) & mask;
+		rest += subtract ? (~d & mask) + 1 : d;
+		subtract = (rest >> 67) & 1;
+		rest &= mask;
+		q = q << 1 | subtract;
+	}
+	return negative ? 0u - q : q;
+}
+
 static void special(struct N64* n, uint32_t op) {
 	struct CPU* c = &n->cpu;
 	uint64_t* r = c->gpr;
@@ -1283,11 +1327,13 @@ static void special(struct N64* n, uint32_t op) {
 	}
 	case 0x1A: {
 		c->stall += 36;
-		// A divisor whose bits 63 and 31 agree divides as 64 bits (Thar0's integer multiply and divide
-		// test); the others as their low 32 bits.
 		int32_t const a = (int32_t) s;
-		int64_t const b = (t >> 63) == ((t >> 31) & 1) ? (int64_t) t : (int32_t) t;
-		if (b == 0) {
+		int64_t const b = (int32_t) t;
+		if ((uint64_t) b != t) {
+			uint32_t const q = divideWide(a, t);
+			c->lo = sext32(q);
+			c->hi = sext32((uint32_t) a - q * (uint32_t) t);
+		} else if (b == 0) {
 			c->lo = a < 0 ? 1 : ~0ull;
 			c->hi = sext32((uint32_t) a);
 		} else {
@@ -1579,6 +1625,7 @@ static void loadStore(struct N64* n, uint32_t op) {
 	case 0x22:
 	case 0x26: {
 		if (!load(n, vaddr & ~3ull, 4, &v)) {
+			c->cop0[CP0_BADVADDR] |= vaddr & 3;
 			return;
 		}
 		int const off = endianLanes(c, 4) ? 3 - (int) (vaddr & 3) : (int) (vaddr & 3);
@@ -1598,6 +1645,7 @@ static void loadStore(struct N64* n, uint32_t op) {
 	case 0x1A:
 	case 0x1B: {
 		if (!load(n, vaddr & ~7ull, 8, &v)) {
+			c->cop0[CP0_BADVADDR] |= vaddr & 7;
 			return;
 		}
 		int const off = endianLanes(c, 4) ? 7 - (int) (vaddr & 7) : (int) (vaddr & 7);
