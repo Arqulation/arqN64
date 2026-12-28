@@ -718,6 +718,11 @@ const uint8_t* rspElementMask(uint32_t op);
 void rspVectorLoad(struct N64*, uint32_t op);
 void rspVectorStore(struct N64*, uint32_t op);
 void rspCop0(struct N64*, uint32_t op);
+// The RSP decodes a move to COP0 loosely: COP1's opcode does the same, as do rs 5, 12 and 13 and any
+// low bits (Accu64, from hardware). An instruction as the plain MTC0 it acts as; others unchanged.
+static inline uint32_t rspOpcode(uint32_t op) {
+	return (op & 0xFAC00000) == 0x40800000 ? 0x40800000 | (op & 0x001FF800) : op;
+}
 void rspBreak(struct N64*);
 // rsp_jit.c, the RSP's recompiler (and its backend for the host, rsp_jit/<arch>/backend.c)
 void* rspJitLookup(struct N64*, uint32_t pc);

@@ -585,7 +585,7 @@ void rspBreak(struct N64* n) {
 void rspStep(struct N64* n) {
 	struct RSP* r = &n->rsp;
 	uint32_t pc = n->sp.pc & 0xFFC;
-	uint32_t op = be32(&n->sp.mem[0x1000 | pc]);
+	uint32_t op = rspOpcode(be32(&n->sp.mem[0x1000 | pc]));
 	rspTimingStep(n, op, pc);
 	n->sp.pc = r->nextPc;
 	r->nextPc = (r->nextPc + 4) & 0xFFC;
