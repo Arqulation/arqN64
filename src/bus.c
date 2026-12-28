@@ -8,8 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-static inline uint32_t* reg(uint32_t* regs, uint32_t addr, int count) {
-	unsigned i = (addr & 0xFFFFF) >> 2;
+// A register of a block that repeats every size bytes through its megabyte.
+static inline uint32_t* reg(uint32_t* regs, uint32_t addr, uint32_t size, int count) {
+	unsigned i = (addr & (size - 1)) >> 2;
 	return i < (unsigned) count ? &regs[i] : NULL;
 }
 
@@ -520,6 +521,7 @@ uint32_t busRead32(struct N64* n, uint32_t addr) {
 		// A write to cartridge space stays on the bus while the PI writes it: a read then returns it.
 		if (n->pi.romLatched && n->cycles < n->pi.romLatchUntil) {
 			n->pi.romLatched = false;
+			n->pi.status |= n->compat ? 0 : PI_ERROR;
 			return n->pi.romLatch;
 		}
 		if (n->isViewer && addr >= 0x13FF0000 && addr < 0x14000000) {
@@ -543,6 +545,11 @@ uint32_t busRead32(struct N64* n, uint32_t addr) {
 		return off + 4 <= n->romSize ? be32(&n->rom[off]) : 0;
 	}
 	if (addr >= 0x1FC007C0 && addr < 0x1FC00800) {
+		// (a read waits for the CPU's own write before it)
+		if (n->cycles < n->si.ioUntil) {
+			n->cpu.stall += n->si.ioUntil - n->cycles;
+			n->si.ioUntil = 0;
+		}
 		return be32(&n->pifRam[addr & 0x3C]);
 	}
 	switch (addr >> 20) {
@@ -625,10 +632,10 @@ uint32_t busRead32(struct N64* n, uint32_t addr) {
 		}
 		return 0;
 	case 0x044: {
-		if ((addr & 0xFF) == 0x10) {
+		if ((addr & 0x3F) == 0x10) {
 			return viCurrent(n);
 		}
-		uint32_t* r = reg(n->vi.reg, addr, 14);
+		uint32_t* r = reg(n->vi.reg, addr, 0x40, 14);
 		return r ? *r : 0;
 	}
 	case 0x045:
@@ -660,7 +667,7 @@ uint32_t busRead32(struct N64* n, uint32_t addr) {
 			return 0;
 		}
 	case 0x047: {
-		uint32_t* r = reg(n->riReg, addr, 8);
+		uint32_t* r = reg(n->riReg, addr, 0x20, 8);
 		// The RI comes up initialised (pifBoot), so the boot code skips the RDRAM set-up it does
 		// after a power-on: device numbering and current calibration of each chip. That takes
 		// about 97 ms (the 6102 boot code's in ares, which runs it); it's spent here, at the boot
@@ -715,6 +722,10 @@ void busWrite32(struct N64* n, uint32_t addr, uint32_t v) {
 		return;
 	}
 	if (addr >= 0x1FC007C0 && addr < 0x1FC00800) {
+		// While one write is on its way, others are lost (Accu64, from hardware).
+		if (n->cycles < n->si.ioUntil) {
+			return;
+		}
 		put32(&n->pifRam[addr & 0x3C], v);
 		n->si.ioUntil = n->cycles + (n->compat ? 0 : 2158 * 3 / 2);
 		return;
@@ -776,7 +787,7 @@ void busWrite32(struct N64* n, uint32_t addr, uint32_t v) {
 				}
 			}
 			// While frozen the RDP takes no commands; it carries on with them when thawed.
-			if ((v & 0xC) == 4) {
+			if ((v & 0xC) == 4 && n->dp.current < n->dp.end) {
 				rdpKick(n);
 			}
 			if (v & 0x40) {
@@ -844,11 +855,11 @@ void busWrite32(struct N64* n, uint32_t addr, uint32_t v) {
 		}
 		return;
 	case 0x044: {
-		if ((addr & 0xFF) == 0x10) {
+		if ((addr & 0x3F) == 0x10) {
 			n64Interrupt(n, MI_VI, false);
 			return;
 		}
-		uint32_t* r = reg(n->vi.reg, addr, 14);
+		uint32_t* r = reg(n->vi.reg, addr, 0x40, 14);
 		if (r == &n->vi.reg[7]) {
 			uint32_t const bank = riBankTurns(n);
 			*r = v;
@@ -928,7 +939,7 @@ void busWrite32(struct N64* n, uint32_t addr, uint32_t v) {
 		}
 		return;
 	case 0x047: {
-		uint32_t* r = reg(n->riReg, addr, 8);
+		uint32_t* r = reg(n->riReg, addr, 0x20, 8);
 		if (r) {
 			*r = v;
 		}
@@ -967,12 +978,13 @@ void busWrite32(struct N64* n, uint32_t addr, uint32_t v) {
 			fwrite(n->isViewer + 0x20, 1, v < 0x10000 - 0x20 ? v : 0x10000 - 0x20, stdout);
 			fflush(stdout);
 		}
-	} else if (addr >= 0x10000000 && addr < 0x1FC00000) {
+	} else if ((addr >= 0x10000000 && addr < 0x1FC00000) || addr >= 0x1FD00000) {
 		// While one write is on the bus, others are lost.
 		if (n->pi.romLatched && n->cycles < n->pi.romLatchUntil) {
+			n->pi.status |= n->compat ? 0 : PI_ERROR;
 			return;
 		}
-		if (n->cheat.flash) {
+		if (n->cheat.flash && addr < 0x1FC00000) {
 			cheatCartWrite16(n, addr & ~3u, (uint16_t) (v >> 16));
 			cheatCartWrite16(n, (addr & ~3u) + 2, (uint16_t) v);
 		}

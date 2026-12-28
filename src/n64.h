@@ -144,6 +144,8 @@ struct RSP {
 	uint64_t lastStart;
 	bool lastAlone;
 	bool inDelay;
+	// A BREAK right behind a write to SP_STATUS still sees the interrupt enable from before it: 1 off, 2 on.
+	uint8_t breakIrq;
 };
 
 // DP_STATUS's pipe busy and start gclk: set when the RDP is given commands, until a full sync (ares);
@@ -210,6 +212,9 @@ struct AI {
 	bool carry;
 	uint64_t startedAt, endsAt;
 };
+
+// PI_STATUS: a cartridge access came while a write was still on the bus.
+enum { PI_ERROR = 4 };
 
 struct PI {
 	uint32_t dramAddr, cartAddr, status;
@@ -718,10 +723,17 @@ const uint8_t* rspElementMask(uint32_t op);
 void rspVectorLoad(struct N64*, uint32_t op);
 void rspVectorStore(struct N64*, uint32_t op);
 void rspCop0(struct N64*, uint32_t op);
-// The RSP decodes a move to COP0 loosely: COP1's opcode does the same, as do rs 5, 12 and 13 and any
-// low bits (Accu64, from hardware). An instruction as the plain MTC0 it acts as; others unchanged.
+// The RSP decodes some instructions loosely (Accu64, from hardware). A move to COP0: COP1's opcode does
+// the same, as do rs 5, 12 and 13 and any low bits. A store: the opcode's low two bits give its size,
+// 2 and 3 a word. An instruction as the plain one it acts as; others unchanged.
 static inline uint32_t rspOpcode(uint32_t op) {
-	return (op & 0xFAC00000) == 0x40800000 ? 0x40800000 | (op & 0x001FF800) : op;
+	if ((op & 0xFAC00000) == 0x40800000) {
+		return 0x40800000 | (op & 0x001FF800);
+	}
+	if ((op & 0xE0000000) == 0xA0000000) {
+		return (op & 0xEFFFFFFF) | (op & 0x08000000) >> 1;
+	}
+	return op;
 }
 void rspBreak(struct N64*);
 // rsp_jit.c, the RSP's recompiler (and its backend for the host, rsp_jit/<arch>/backend.c)
@@ -915,6 +927,7 @@ void hleResume(struct N64*);
 void hleSignalled(struct N64*);
 void rdpDestroy(struct N64*);
 void rdpStateLoad(struct N64*, const struct RDP* saved, bool keepGl);
+void rdpKeyPut(struct RDP* saved);
 void rdpStateGet(struct N64*, struct RDP* out);
 size_t hleStateSize(void);
 void hleStateBlank(void* saved);
