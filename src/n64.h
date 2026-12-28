@@ -24,7 +24,7 @@ enum {
 	CP0_INDEX = 0, CP0_RANDOM = 1, CP0_ENTRYLO0 = 2, CP0_ENTRYLO1 = 3, CP0_CONTEXT = 4,
 	CP0_PAGEMASK = 5, CP0_WIRED = 6, CP0_BADVADDR = 8, CP0_COUNT = 9, CP0_ENTRYHI = 10,
 	CP0_COMPARE = 11, CP0_STATUS = 12, CP0_CAUSE = 13, CP0_EPC = 14, CP0_PRID = 15,
-	CP0_CONFIG = 16, CP0_LLADDR = 17, CP0_XCONTEXT = 20, CP0_TAGLO = 28, CP0_TAGHI = 29,
+	CP0_CONFIG = 16, CP0_LLADDR = 17, CP0_WATCHLO = 18, CP0_WATCHHI = 19, CP0_XCONTEXT = 20, CP0_TAGLO = 28, CP0_TAGHI = 29,
 	CP0_ERROREPC = 30,
 	// Every write to a COP0 register is latched; the unused registers read the latch. It's kept in
 	// unused register 7's place.
@@ -35,7 +35,12 @@ enum {
 enum {
 	EXC_INT = 0, EXC_MOD = 1, EXC_TLBL = 2, EXC_TLBS = 3, EXC_ADEL = 4, EXC_ADES = 5,
 	EXC_SYS = 8, EXC_BP = 9, EXC_RI = 10, EXC_CPU = 11, EXC_OV = 12, EXC_TR = 13, EXC_FPE = 15,
+	EXC_WATCH = 23,
 };
+
+// WatchLo: which accesses to the eight bytes it names raise an exception. Its bit 2 doesn't exist;
+// here it keeps an exception that waits for Status.EXL and ERL to clear, and reads as 0.
+enum { WATCH_W = 1, WATCH_R = 2, WATCH_PENDING = 4 };
 
 struct TLBEntry {
 	uint64_t entryHi;
