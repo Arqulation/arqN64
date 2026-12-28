@@ -472,6 +472,21 @@ static inline bool rspShared(const struct N64* n, uint32_t addr) {
 	return addr >= 0x04000000 && addr < (n->rspThread ? 0x04300000u : 0x04400000u);
 }
 
+// RI_REFRESH: the RI refreshes the RDRAM once a scanline while bit 17 is set, the other bank (bit 16)
+// each time (Accu64, from hardware). riReg[4] keeps the bank as of cycle 0, so that the clock gives
+// it now; a write of the register or of the line's length starts from the bank as it stands.
+enum { RI_REFRESH_BANK = 1u << 16, RI_REFRESH_ON = 1u << 17 };
+
+static uint32_t riBankTurns(const struct N64* n) {
+	static const uint32_t viClock[3] = { 49656530, 48681812, 48628316 };
+	uint32_t const line = (n->vi.reg[7] & 0xFFF ? n->vi.reg[7] & 0xFFF : 3093) + 1;
+	if (!(n->riReg[4] & RI_REFRESH_ON)) {
+		return 0;
+	}
+	uint64_t const cycles = hwCycles(n, CPU_HZ) * line / viClock[n->tvType < 3 ? n->tvType : 1];
+	return n->cycles / cycles & 1 ? RI_REFRESH_BANK : 0;
+}
+
 uint32_t busRead32(struct N64* n, uint32_t addr) {
 	addr &= 0x1FFFFFFF;
 	if (addr >= 0x05000000 && addr < 0x06400000) {
@@ -655,6 +670,11 @@ uint32_t busRead32(struct N64* n, uint32_t addr) {
 			n->coldBoot = false;
 			n->cpu.stall += RDRAM_INIT_CYCLES;
 		}
+		if ((addr & 0x1F) == 0x10) {
+			// It changes with the clock alone: a loop polling it isn't idle.
+			n->idle.fatal = true;
+			return n->riReg[4] ^ riBankTurns(n);
+		}
 		return r ? *r : 0;
 	}
 	case 0x048:
@@ -829,7 +849,11 @@ void busWrite32(struct N64* n, uint32_t addr, uint32_t v) {
 			return;
 		}
 		uint32_t* r = reg(n->vi.reg, addr, 14);
-		if (r) {
+		if (r == &n->vi.reg[7]) {
+			uint32_t const bank = riBankTurns(n);
+			*r = v;
+			n->riReg[4] ^= bank ^ riBankTurns(n);
+		} else if (r) {
 			*r = v;
 		}
 		if ((addr & 0xFF) == 0x24 && (v & 0x3FF) > ((v >> 16) & 0x3FF)) {
@@ -907,6 +931,9 @@ void busWrite32(struct N64* n, uint32_t addr, uint32_t v) {
 		uint32_t* r = reg(n->riReg, addr, 8);
 		if (r) {
 			*r = v;
+		}
+		if (r == &n->riReg[4]) {
+			*r ^= riBankTurns(n);
 		}
 		return;
 	}
