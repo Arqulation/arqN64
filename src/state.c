@@ -420,7 +420,7 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 		memcpy(n->hle, at, hleStateSize());
 	}
 	at += hleStateSize();
-	if ((h.has & HAS_AUDIO) && (n->hleAudio || (n->hleAudio = malloc(audioHleStateSize())))) {
+	if ((h.has & HAS_AUDIO) && (n->hleAudio || (n->hleAudio = audioHleNew()))) {
 		memcpy(n->hleAudio, at, audioHleStateSize());
 	}
 	return true;
