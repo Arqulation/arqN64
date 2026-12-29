@@ -23,12 +23,12 @@ void cheatsClear(struct Cheats* c) {
 // the ones after it.
 void cheatsSet(struct Cheats* c, unsigned index, bool enabled, const char* code) {
 	if (index >= c->count) {
-		struct Cheat* more = realloc(c->list, (index + 1) * sizeof(*more));
+		struct Cheat* more = realloc(c->list, ((size_t) index + 1) * sizeof(*more));
 		if (!more) {
 			return;
 		}
-		memset(more + c->count, 0, (index + 1 - c->count) * sizeof(*more));
-		c->list = more, c->count = index + 1;
+		memset(more + c->count, 0, ((size_t) index + 1 - c->count) * sizeof(*more));
+		c->list = more, c->count = (size_t) index + 1;
 	}
 	struct Cheat* t = &c->list[index];
 	free(t->words);
