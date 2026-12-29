@@ -178,6 +178,7 @@ void rdpDrawSoftware(struct N64*, struct RDP*, const uint64_t* w, int op);
 // Whether the combiner reads a texel in either cycle: a triangle without texture coefficients still
 // samples then, at S, T and W of zero.
 bool rdpTexelsUsed(const struct RDP*);
+bool rdpNextTexelUsed(const struct RDP*);
 // What the last pixel a primitive draws leaves for the next one's COMBINED input (lastCombined),
 // for a primitive another renderer draws.
 void rdpLastCombined(struct N64*, struct RDP*, const uint64_t* w, int op);

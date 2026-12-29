@@ -582,6 +582,9 @@ static bool nextTexelUsed(const struct RDP* r) {
 	return r->cycleType < 2 && (((c >> 37) & 15) == 2 || ((c >> 24) & 15) == 2 || m == 2 || m == 9 || ((c >> 6) & 7) == 2 ||
 	                            ((c >> 21) & 7) == 2 || ((c >> 3) & 7) == 2 || ((c >> 18) & 7) == 2 || (c & 7) == 2);
 }
+bool rdpNextTexelUsed(const struct RDP* r) {
+	return nextTexelUsed(r);
+}
 
 // ---- Combiner and blender
 
