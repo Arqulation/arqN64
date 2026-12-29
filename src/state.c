@@ -261,6 +261,7 @@ bool n64StateSave(struct N64* n, void* data, size_t size, bool quick) {
 			s->a.v = s->b.v = s->m.v = s->d.v = NULL;
 			memset(s->alpha, 0, sizeof(s->alpha));
 		}
+		rdpKeyPut(rdp);
 	}
 	put(&at, rdp, RDP_SAVED);
 	free(rdp);

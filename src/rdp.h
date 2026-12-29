@@ -107,6 +107,14 @@ struct RDP {
 		int clock;
 		bool on;
 	} late;
+	// Chroma keying as Set Key GB and Set Key R send it, and taken apart (setKey). A save state keeps the
+	// commands in place of the combiner's pointers (rdpKeyPut).
+	uint64_t keyGB;
+	uint32_t keyR;
+	int keyCenter[3], keyScale[3], keyWidth[3];
+	// While the primitive's last cycle reads texel 1: the next pixel's texel 0, which is what that is.
+	struct Color nextTexel;
+	bool nextOn;
 };
 #define RDP_SAVED offsetof(struct RDP, late)
 
