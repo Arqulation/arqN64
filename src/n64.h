@@ -629,6 +629,7 @@ void n64Poke(struct N64*, uint32_t vaddr, int size, uint32_t value);
 struct Cheat {
 	uint32_t* words;
 	size_t count;
+	uint32_t top;  // where the highest memory its codes read or write ends, of the 8 MiB there can be
 };
 struct Cheats {
 	struct Cheat* list;
@@ -637,6 +638,8 @@ struct Cheats {
 void cheatsClear(struct Cheats*);
 void cheatsSet(struct Cheats*, unsigned index, bool enabled, const char* code);
 void cheatsApply(struct N64*, const struct Cheats*);
+// Whether one that's on uses the Expansion Pak's memory.
+bool cheatsNeedPak(const struct Cheats*);
 bool n64PictureStart(struct N64*, int* width, int* height);
 // The last picture's scale: the GPU RDP's high-resolution one (N64_GPU_SCALE), else 1.
 int n64PictureScale(struct N64*);
