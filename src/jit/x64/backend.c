@@ -1879,6 +1879,9 @@ void jitFree(struct N64* n) {
 		n->jitArena = NULL;
 	}
 	n->jitUsed = SHARED_SIZE;
+	free(n->links);
+	n->links = NULL;
+	n->linkCount = n->linkCap = 0;
 }
 
 const bool jitBranchesInside = false;
