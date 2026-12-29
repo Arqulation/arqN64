@@ -2153,7 +2153,11 @@ bool retro_unserialize(const void* data, size_t size) {
 	if (own) {
 		glesResume();
 	}
-	bool loaded = n64StateLoad(machine, data, size, quickState());
+	bool const quick = quickState();
+	bool loaded = n64StateLoad(machine, data, size, quick);
+	if (loaded && !quick) {
+		paksLoaded(machine);
+	}
 	if (own) {
 		glesYield();
 	}
