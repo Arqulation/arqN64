@@ -325,6 +325,10 @@ static bool loadedVulkan, rendererTold;
 // which runs the same GPU renderer on the frontend's Vulkan device.
 static const char* renderer(void) {
 	const char* value = optionValue(environment, "arq_n64_renderer");
+	// The fast renderer where the driver draws the GPU one's pictures wrong.
+	if (value && !strcmp(value, "gpu") && rdpGpuWrong()) {
+		return "gl";
+	}
 	if (value && (!strcmp(value, "gpu") || !strcmp(value, "cpu"))) {
 		return value;
 	}
@@ -1194,10 +1198,14 @@ static void showProgress(int done, int total) {
 
 // What HLE gave up for this game, said once: a graphics microcode it doesn't know (run on the RSP). Not
 // when Graphics Microcode is Game's Own, which runs every one there.
-static bool toldRsp;
+static bool toldRsp, toldGpu;
 
 static void tellFallbacks(void) {
 	char text[160];
+	if (!toldGpu && rdpGpuWrong() && optionIs(environment, "arq_n64_renderer", "gpu")) {
+		notify("This graphics driver draws the GPU renderer's pictures wrong: using the fast one. CPU is exact.");
+		toldGpu = true;
+	}
 	if (!toldRsp && machine->accuracy == ACCURACY_HLE && !machine->gfxRsp && machine->stats.gfxRsp) {
 		snprintf(text, sizeof(text), "HLE doesn't know this graphics microcode (%s): it runs on the RSP, slower.", machine->stats.gfxRspUcode);
 		notify(text);
@@ -1419,7 +1427,7 @@ bool retro_load_game(const struct retro_game_info* info) {
 	rememberSettings(true);
 	saveExport();
 	saveGiven = false;
-	toldRsp = false;
+	toldRsp = toldGpu = false;
 	struct retro_rumble_interface rumble;
 	setRumble = environment(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble) ? rumble.set_rumble_state : NULL;
 	memset(rumbling, 0, sizeof(rumbling));

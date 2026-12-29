@@ -3296,8 +3296,89 @@ static GfxBuffer* storage(GfxDevice* d, size_t size) {
 
 static void gpuDestroy(struct Gpu* g);
 
+// Whether the GPU RDP was refused here for drawing wrong (gpuDrawsRight).
+static bool gpuWrong;
+
+bool rdpGpuWrong(void) {
+	return gpuWrong;
+}
+
+// Whether the GPU RDP draws smoothed 16-color rectangles as the CPU does, on Adreno (true elsewhere,
+// untried). Mesa 26.2.4's compiler leaves out waits this shader needs on an Adreno 740, and text comes out
+// with wrong pixels, on Vulkan and GL; its IR3_SHADER_DEBUG=fullnop puts them right. An Adreno 650 draws
+// them right. Trying it finds the drivers that do it, and lets a mended one through. N64_RDP_GPU_CHECK=0
+// skips it.
+static bool gpuDrawsRight(GfxDevice* d) {
+	enum { IMAGE = 0x200000, TEXELS = 0x100000, WIDTH = 320, ROWS = 200, RECTS = 16, BYTES = WIDTH * ROWS * 2 };
+	const char* check = getenv("N64_RDP_GPU_CHECK");
+	const char* name = gfxCaps(d)->renderer;
+	if ((!strstr(name, "Adreno") && strncmp(name, "FD", 2)) || (check && !strcmp(check, "0"))) {
+		return true;
+	}
+	struct N64* with[2] = { n64Create(), n64Create() };
+	bool right = true;
+	if (with[0] && with[1]) {
+		uint64_t commands[20 + RECTS * 2];
+		int count = 0;
+		commands[count++] = 0x3Full << 56 | 2ull << 51 | (uint64_t) (WIDTH - 1) << 32 | IMAGE;
+		commands[count++] = 0x3Eull << 56 | 0x3C0000;
+		commands[count++] = 0x2Dull << 56 | (uint64_t) (WIDTH * 4) << 12 | ROWS * 4;
+		commands[count++] = 0x2Full << 56;
+		// 32 rows of 32 texels, loaded as 16 bytes a row, then used as I4.
+		commands[count++] = 0x3Dull << 56 | 4ull << 53 | 1ull << 51 | 15ull << 32 | TEXELS;
+		commands[count++] = 0x35ull << 56 | 4ull << 53 | 1ull << 51 | 2ull << 41 | 7ull << 24;
+		commands[count++] = 0x34ull << 56 | 7ull << 24 | 60ull << 12 | 124;
+		commands[count++] = 0x27ull << 56;
+		commands[count++] = 0x35ull << 56 | 4ull << 53 | 2ull << 41 | 5 << 14 | 5 << 4;
+		commands[count++] = 0x32ull << 56 | 124ull << 12 | 124;
+		// One cycle, smoothed, over the picture by the texel's alpha; the texel between the two colors.
+		commands[count++] = 0x2Full << 56 | 1ull << 45 | 3ull << 42 | 0xFull << 36 | 0x00504240;
+		commands[count++] = 0x3Cull << 56 | 0x309661ull << 32 | 0x552EFF7Full;
+		commands[count++] = 0x3Aull << 56 | 0xE0A040FFull;
+		commands[count++] = 0x3Bull << 56 | 0x203060C0ull;
+		for (int i = 0; i < RECTS; ++i) {
+			uint32_t const x = 4 + (uint32_t) (i % 4) * 78, y = 4 + (uint32_t) (i / 4) * 48, step = 300 + (uint32_t) i * 61;
+			commands[count++] = 0x24ull << 56 | (uint64_t) ((x + 70) * 4) << 44 | (uint64_t) ((y + 42) * 4) << 32 | x * 4 << 12 | y * 4;
+			commands[count++] = (uint64_t) (i * 5) << 48 | (uint64_t) (i * 3) << 32 | step << 16 | step;
+		}
+		commands[count++] = 0x29ull << 56;
+		with[0]->gpuDevice = d, with[0]->rdpGpu = true;
+		for (int k = 0; k < 2; ++k) {
+			struct N64* const n = with[k];
+			uint32_t x = 1;
+			for (uint32_t i = 0; i < 512; ++i) {
+				x = x * 1664525u + 1013904223u;
+				n->rdram[TEXELS + i] = (uint8_t) (x >> 24);
+			}
+			for (uint32_t i = 0; i < BYTES; ++i) {
+				n->rdram[IMAGE + i] = (uint8_t) (i * 37 >> 3);
+			}
+			rdpCommands(n, commands, (size_t) count);
+			rdpWaitRead(n, IMAGE, BYTES);
+		}
+		// One that couldn't start draws on the CPU, and says why itself.
+		right = !memcmp(&with[0]->rdram[IMAGE], &with[1]->rdram[IMAGE], BYTES);
+	}
+	n64Destroy(with[0]);
+	n64Destroy(with[1]);
+	return right;
+}
+
 static struct Gpu* gpuCreate(struct N64* n) {
 	GfxDevice* d = n64GpuDevice(n);
+	// The machines that try it have no host.
+	if (d && n->glrHost.make) {
+		static char tried[sizeof(((struct GfxCaps*) 0)->renderer)];
+		if (strcmp(tried, gfxCaps(d)->renderer)) {
+			snprintf(tried, sizeof(tried), "%s", gfxCaps(d)->renderer);
+			gpuWrong = !gpuDrawsRight(d);
+			n64GpuDevice(n);
+		}
+		if (gpuWrong) {
+			fprintf(stderr, "GPU RDP unavailable (this graphics driver draws it wrong), drawing on the CPU\n");
+			return NULL;
+		}
+	}
 	struct Gpu* g = d ? calloc(1, sizeof(*g)) : NULL;
 	if (!g) {
 		fprintf(stderr, "GPU RDP unavailable (no GPU device), drawing on the CPU\n");

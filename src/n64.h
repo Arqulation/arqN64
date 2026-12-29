@@ -764,6 +764,8 @@ struct RdpGpuShared {
 bool rdpGpuShare(struct N64*, uint32_t addr, uint32_t len, struct RdpGpuShared* shared);
 void rdpGpuRelease(struct N64*);
 int rdpGpuScale(struct N64*);
+// Whether the GPU RDP was refused because this graphics driver draws it wrong.
+bool rdpGpuWrong(void);
 bool rdpGpuHires(struct N64*, uint32_t origin, int stride, bool wide, int rows, int* base, int* x, int* y);
 void rdpWaitDrawn(struct N64*, uint32_t addr, uint32_t len);
 // Creates the GPU RDP or GPU renderer now, if wanted, instead of at the first commands, so their programs
