@@ -130,6 +130,7 @@ static void blankRunning(uint8_t* machine) {
 	BLANK(useRspJit), BLANK(rspArena), BLANK(rspUsed), BLANK(rspEnter), BLANK(rspLeave), BLANK(rspCodeGen);
 	BLANK(rdpTap), BLANK(rdpThreads), BLANK(rdpGpu), BLANK(rdpGl), BLANK(glr), BLANK(glrScale);
 	BLANK(rspThread), BLANK(rspWindow), BLANK(viGpu), BLANK(viFilters), BLANK(glrHost), BLANK(gpuDevice), BLANK(gpuDeviceFailed);
+	BLANK(gpuLosses), BLANK(gpuGone);
 	BLANK(viProgram), BLANK(viNoBuffer), BLANK(picture), BLANK(pictureWidth), BLANK(pictureHeight), BLANK(pictureCapacityWidth);
 	BLANK(pictureCapacityHeight), BLANK(pictureReadback), BLANK(pictureReadbackSize), BLANK(skip.on), BLANK(skip.automatic);
 	BLANK(lastPicture), BLANK(viKept), BLANK(viPool), BLANK(lastWidth), BLANK(lastHeight), BLANK(settings);
@@ -357,6 +358,7 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 	// Keep the host, the device the GPU RDP and VI draw on, and the VI's objects on it. The GPU RDP
 	// starts again on that device (rdpStateLoad).
 	n->glrHost = was->glrHost, n->gpuDevice = was->gpuDevice, n->gpuDeviceFailed = was->gpuDeviceFailed;
+	n->gpuLosses = was->gpuLosses, n->gpuGone = was->gpuGone;
 	n->viProgram = was->viProgram, n->viNoBuffer = was->viNoBuffer, n->picture = was->picture;
 	n->pictureWidth = was->pictureWidth, n->pictureHeight = was->pictureHeight;
 	n->pictureCapacityWidth = was->pictureCapacityWidth, n->pictureCapacityHeight = was->pictureCapacityHeight;

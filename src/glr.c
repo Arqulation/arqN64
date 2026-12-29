@@ -2962,6 +2962,14 @@ void glrSyncRange(struct N64* n, uint32_t addr, uint32_t len) {
 	}
 }
 
+bool glrLost(const struct Glr* g) {
+	return g && gfxLost(g->device);
+}
+
+void glrLoseAt(struct Glr* g, int n) {
+	gfxLoseAt(g->device, n);
+}
+
 void glrSync(struct N64* n) {
 	struct Glr* g = n->glr;
 	g->fastValid = false;

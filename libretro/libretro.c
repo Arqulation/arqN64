@@ -893,6 +893,7 @@ static void hwReset(void) {
 	glReady(hwProc);
 	// Start compiling the renderer's programs while the game boots, not at its first picture.
 	if (machine && hwReady) {
+		n64GpuBack(machine);
 		rdpStartRenderers(machine);
 	}
 }
@@ -929,6 +930,7 @@ static void vulkanReset(void) {
 	}
 	hwReady = true;
 	if (machine) {
+		n64GpuBack(machine);
 		rdpStartRenderers(machine);
 	}
 }
@@ -2049,6 +2051,13 @@ void retro_run(void) {
 	                     (!optionIs(environment, "arq_n64_vi_filters", "off") && machine->accuracy != ACCURACY_HLE && !machine->rdpGl);
 	cheatsApply(machine, &cheats);
 	n64RunField(machine);
+	// A lost GPU: the game goes on, on a context of the core's own made again, or without the GPU where it's the
+	// frontend's.
+	if (n64GpuLost(machine, !shared)) {
+		notify(!machine->gpuGone ? "The graphics driver stopped working: the renderer was started again"
+		       : own             ? "The graphics driver stopped working: drawing on the CPU from here"
+		                         : "The graphics driver stopped working: drawing on the CPU. If the picture stays frozen, restart the frontend");
+	}
 	int width = 0, height = 0;
 	// The GPU RDP's picture goes from the VI's texture to the frontend's framebuffer without passing through
 	// the CPU. So does the GL renderer's.

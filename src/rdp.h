@@ -143,6 +143,10 @@ void glrSkip(struct N64*, const uint64_t* w, int op);
 void glrQueueClear(struct N64*);
 // Brings what the GPU drew back to RDRAM.
 void glrSync(struct N64*);
+// Whether its device lost the GPU (no: no renderer).
+bool glrLost(const struct Glr*);
+// For tests: it does at its nth submit or wait from here on.
+void glrLoseAt(struct Glr*, int n);
 void glrStateLoaded(struct Glr*);
 void glrStateReplaced(struct Glr*);
 // Reads w by h pixels at x, y (in the RDP's resolution) from a picture glrPicture returned, at the scale
