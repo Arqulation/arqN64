@@ -502,12 +502,12 @@ void cpuTlbChanged(struct N64* n) {
 		for (uint32_t page = 0; page < VPAGES; ++page) {
 			n->vpages[page] = n->vpages[VPAGES + page] = vpageUnknown(page);
 		}
-		// kseg0's RDRAM, which the TLB doesn't change; with FLE kseg1's too, uncached accesses costing
-		// nothing more.
+		// kseg0's RDRAM, which the TLB doesn't change; with FLE kseg1's too for compiled code, uncached
+		// accesses costing nothing more (the interpreter pays for them).
 		for (uint32_t page = 0x80000; page < 0x80000 + (n->ramSize >> 12); ++page) {
 			n->vpages[page] = n->vpages[VPAGES + page] = 0x80000000u;
 		}
-		for (uint32_t page = 0xA0000; n->fast && n->fle && page < 0xA0000 + (n->ramSize >> 12); ++page) {
+		for (uint32_t page = 0xA0000; n->fast && n->fle && n->useJit && page < 0xA0000 + (n->ramSize >> 12); ++page) {
 			n->vpages[page] = n->vpages[VPAGES + page] = 0x60000000u;
 		}
 	} else {
@@ -2089,8 +2089,8 @@ static bool uncachedWord(struct N64* n, uint32_t op) {
 	return true;
 }
 
-// FLE: a load or store of RDRAM costs nothing more in compiled code and in cpuPlainRun, uncached or
-// not. One they leave to execute (a store over a word that held code, a page the GPU has) must cost
+// FLE: a load or store of RDRAM costs nothing more in compiled code, uncached or not. One it
+// leaves to execute (a store over a word that held code, a page the GPU has) must cost
 // the same: which do depends on what ran before, and a state loaded would time them otherwise.
 struct FreeAccess {
 	uint64_t writesDone;
