@@ -27,6 +27,7 @@ bool PLAIN_RUN(struct N64* n, const struct Block* b) {
 	const uint8_t* kinds = b->kind;
 	uint32_t i = 0, op = ops[0];
 	uint8_t* at;
+	const struct Block* busy = NULL;
 #define ON(kind) on##kind:
 #define DONE { ++i; op = ops[i]; goto *labels[kinds[i]]; }
 #define NEXT (base + 4 * (uint64_t) i + 4)
@@ -177,6 +178,16 @@ bool PLAIN_RUN(struct N64* n, const struct Block* b) {
 	cycles += b->before[i];
 	mark = b->mark;
 leave:;
+	// A loop that only waits: straight to its last passes before limit. One that can't be skipped (it waits
+	// for a register, say) isn't asked again on every pass.
+	if (!PLAIN_CACHES && after == base && b->poll && b != busy && cycles + b->cycles < limit) {
+		if (plainPolls(n, b)) {
+			uint64_t const pass = b->before[b->count] + (mark && (mark == b->waits[0] || mark == b->waits[1]));
+			cycles += (limit - cycles - b->cycles) / pass * pass;
+		} else {
+			busy = b;
+		}
+	}
 	uint32_t const v = (uint32_t) after;
 	const struct JitEntry* je = &n->jitTable[(v >> 2) & (JIT_TABLE_SIZE - 1)];
 	if (je->vaddr == v && je->gen == jitTag(n, v) && after == (uint64_t) (int64_t) (int32_t) v) {

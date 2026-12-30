@@ -279,6 +279,9 @@ static struct Block* compile(struct N64* n, uint32_t vaddr, uint32_t paddr) {
 	}
 	if (!b->code) {
 		cpuPlainPrepare(n, b);
+		int reload = 0;
+		b->poll = blockIsIdleLoop(b->ops, b->count, vaddr) || blockPollPass(b->ops, b->count, vaddr, &reload);
+		b->reload = (uint8_t) reload;
 	} else {
 		perfMapAdd(b->code, n->jitUsed - before, "n64", vaddr);
 	}

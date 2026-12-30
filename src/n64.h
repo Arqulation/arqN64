@@ -282,6 +282,10 @@ struct Block {
 	// the marks it waits for (cpuLoadMark), and each instruction's kind and the cycles before it.
 	uint32_t cycles;
 	uint8_t mark, waits[2];
+	// A loop onto itself that only waits: every pass the same while what it loads is. The register its
+	// delay slot loads for the next pass's branch, as blockPollPass has it.
+	bool poll;
+	uint8_t reload;
 	uint8_t kind[CPU_BLOCK_MAX + 1];
 	uint16_t before[CPU_BLOCK_MAX + 1];
 };
