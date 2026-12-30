@@ -37,7 +37,7 @@
 
 // LEVELS: the tiles a primitive's texels can come from (the level of detail picks up to eight), each
 // at its own binding. PROGRAMS: how many combine-mode keys are kept (gfx keeps their pipelines).
-enum { LEVELS = 8, TARGETS = 8, TARGET_ROWS = 480, PROGRAMS = 1024, TEXTURES = 1024, TEXTURE_BUCKETS = 2048, BATCH_VERTICES = 1 << 16, VERTEX_FLOATS = 24, VERTEX_WORDS = 32 };
+enum { LEVELS = 8, TARGETS = GLR_TARGETS, TARGET_ROWS = 480, PROGRAMS = 1024, TEXTURES = 1024, TEXTURE_BUCKETS = 2048, BATCH_VERTICES = 1 << 16, VERTEX_FLOATS = 24, VERTEX_WORDS = 32 };
 
 // Depth is cleared to the float just below 1, which is still farther than anything the RDP draws. Turnip
 // only fast-clears its LRZ for 0 and 1, and that fast clear can leave stale blocks that hide geometry.
@@ -3221,6 +3221,53 @@ void glrStateReplaced(struct Glr* g) {
 		g->target[i].loadedRows = 0;
 		g->target[i].marked = 0;
 		g->target[i].packFrom = g->target[i].packTo = 0;
+	}
+}
+
+// A save state holds what the GPU drew, but the machine that made it goes on as if it hadn't been saved:
+// rewind takes one each frame, and pictures given to RDRAM for good would show at its size, not the scale.
+void glrOwned(struct N64* n, struct GlrOwned* o) {
+	for (int i = 0; i < TARGETS; ++i) {
+		const struct Target* t = &n->glr->target[i];
+		o->rows[i].from = t->dirtyFrom, o->rows[i].to = t->dirtyTo, o->rows[i].loaded = t->loadedRows;
+		o->rows[i].marked = t->marked, o->rows[i].packFrom = t->packFrom, o->rows[i].packTo = t->packTo;
+	}
+	memcpy(o->flags, n->pageFlags, sizeof(o->flags));
+	o->pending = n->rdpPending;
+}
+
+void glrOwn(struct N64* n, const struct GlrOwned* o) {
+	for (int i = 0; i < TARGETS; ++i) {
+		struct Target* t = &n->glr->target[i];
+		t->dirtyFrom = o->rows[i].from, t->dirtyTo = o->rows[i].to, t->loadedRows = o->rows[i].loaded;
+		t->marked = o->rows[i].marked, t->packFrom = o->rows[i].packFrom, t->packTo = o->rows[i].packTo;
+	}
+	for (size_t p = 0; p < sizeof(o->flags); ++p) {
+		n->pageFlags[p] = (uint8_t) ((n->pageFlags[p] & ~PAGE_RDP) | (o->flags[p] & PAGE_RDP));
+	}
+	n->rdpPending = o->pending;
+}
+
+void glrOwnedSame(struct N64* n, struct GlrOwned* o, const uint8_t* ram, const uint8_t* hidden, const uint8_t* packed) {
+	for (int i = 0; i < TARGETS; ++i) {
+		const struct Target* t = &n->glr->target[i];
+		uint32_t const row = t->width * (t->size == 3 ? 4 : t->size == 1 ? 1 : 2);
+		uint32_t const from = t->addr + (uint32_t) o->rows[i].from * row, to = t->addr + (uint32_t) o->rows[i].to * row;
+		if (!t->texture || to <= from || to > n->ramSize || memcmp(n->rdram + from, ram + from, to - from) ||
+		    memcmp(packed + from / 8, hidden + from / 8, (to + 7) / 8 - from / 8)) {
+			o->rows[i].from = o->rows[i].to = 0;
+		}
+	}
+}
+
+void glrOwnLoaded(struct N64* n, const struct GlrOwned* o) {
+	for (int i = 0; i < TARGETS; ++i) {
+		struct Target* t = &n->glr->target[i];
+		if (o->rows[i].to > o->rows[i].from) {
+			t->dirtyFrom = o->rows[i].from, t->dirtyTo = t->marked = o->rows[i].to;
+			markPages(n, t->addr, (uint32_t) t->marked * t->width * (t->size == 3 ? 4 : t->size == 1 ? 1 : 2), true);
+			n->rdpPending = true;
+		}
 	}
 }
 

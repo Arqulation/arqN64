@@ -208,6 +208,10 @@ bool n64StateSave(struct N64* n, void* data, size_t size, bool quick) {
 	}
 	// What the renderers and the GPU drew goes to RDRAM first.
 	bool const keepGl = quick && n->glr;
+	struct GlrOwned* const owned = n->glr && !keepGl && n->rdpPending ? malloc(sizeof(*owned)) : NULL;
+	if (owned) {
+		glrOwned(n, owned);
+	}
 	if (!keepGl) {
 		rdpWait(n);
 	}
@@ -279,6 +283,10 @@ bool n64StateSave(struct N64* n, void* data, size_t size, bool quick) {
 	} else {
 		put(&at, NULL, audioHleStateSize());
 	}
+	if (owned) {
+		glrOwn(n, owned);
+		free(owned);
+	}
 	return true;
 }
 
@@ -311,8 +319,18 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 		return false;
 	}
 	bool const keepGl = quick && n->glr;
+	struct GlrOwned* owned = n->glr && !keepGl && n->rdpPending && n->ramSize == h.ram ? malloc(sizeof(*owned) + h.ram / 8) : NULL;
+	if (owned) {
+		glrOwned(n, owned);
+	}
 	if (!keepGl) {
 		rdpWait(n);
+	}
+	if (owned) {
+		const uint8_t* const ramAt = machine + machineSize();
+		uint8_t* const packed = (uint8_t*) (owned + 1);
+		packHidden(packed, n->hidden, h.ram / 8);
+		glrOwnedSame(n, owned, ramAt, ramAt + h.ram, packed);
 	}
 	memcpy(was, n, sizeof(*was));
 	const uint8_t* at = (const uint8_t*) data + sizeof(h);
@@ -415,6 +433,10 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 	}
 	at += ram / 8;
 	rdpStateLoad(n, h.has & HAS_RDP ? (const struct RDP*) at : NULL, quick);
+	if (owned) {
+		glrOwnLoaded(n, owned);
+		free(owned);
+	}
 	at += RDP_SAVED;
 	if ((h.has & HAS_HLE) && (n->hle || (n->hle = calloc(1, hleSize())))) {
 		memcpy(n->hle, at, hleStateSize());
