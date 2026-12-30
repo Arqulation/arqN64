@@ -9,7 +9,7 @@
 
 // Runs from the block at the pc into the ones it goes to, as long as they are known and end before
 // jitLimit. False when cpuJitReady must look again: something out of the straight line happened.
-bool PLAIN_RUN(struct N64* n, const struct Block* b) {
+bool PLAIN_RUN(struct N64* n, struct Block* b) {
 #define X(kind) &&on##kind,
 	static const void* const labels[] = { PLAIN_KINDS(X) };
 #undef X
@@ -192,7 +192,7 @@ leave:;
 	const struct JitEntry* je = &n->jitTable[(v >> 2) & (JIT_TABLE_SIZE - 1)];
 	if (je->vaddr == v && je->gen == jitTag(n, v) && after == (uint64_t) (int64_t) (int32_t) v) {
 		b = je->code;
-		if (b->cycles && cycles + b->cycles < limit && (!PLAIN_CACHES || cpuPlainLines(n, b))) {
+		if (b->cycles && cycles + b->cycles < limit && (!PLAIN_CACHES || cpuPlainCached(n, b))) {
 			waits = mark && (mark == b->waits[0] || mark == b->waits[1]);
 			cycles += waits;
 			base = after, after = base + 4 * (uint64_t) b->count;

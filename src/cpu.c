@@ -98,7 +98,9 @@ static void dcacheSet(struct CPU* c, uint32_t i, uint32_t ptag, bool valid) {
 	c->dcacheTag[i] = valid ? dcacheAddress(c, i) : DCACHE_NONE;
 }
 
-static void icacheSet(struct CPU* c, uint32_t i, uint32_t ptag, bool valid) {
+static void icacheSet(struct N64* n, uint32_t i, uint32_t ptag, bool valid) {
+	struct CPU* c = &n->cpu;
+	++n->tagsGen;
 	c->icachePtag[i] = ptag & ~0xFFFu;
 	c->icacheTag[i] = valid ? icacheAddress(c, i) : DCACHE_NONE;
 }
@@ -124,7 +126,7 @@ static void dcacheFill(struct N64* n, uint32_t i, uint32_t paddr) {
 static void icacheFill(struct N64* n, uint32_t i, uint32_t paddr) {
 	struct CPU* c = &n->cpu;
 	c->stall += ICACHE_FILL + rowCost(c, paddr);
-	icacheSet(c, i, paddr, true);
+	icacheSet(n, i, paddr, true);
 	if (!n->compat) {
 		busReadLine(n, icacheAddress(c, i), c->icacheData[i], 32);
 	}
@@ -267,7 +269,8 @@ static inline __attribute__((always_inline)) uint32_t fetch(struct N64* n, uint6
 static void icacheStoreTag(struct N64* n, uint32_t i) {
 	struct CPU* c = &n->cpu;
 	uint32_t const tl = (uint32_t) c->cop0[CP0_TAGLO];
-	icacheSet(c, i, (tl >> 8 & 0xFFFFF) << 12, tl & 0x80);
+	icacheSet(n, i, (tl >> 8 & 0xFFFFF) << 12, tl & 0x80);
+	++n->linesGen, ++n->tagsGen;
 	uint32_t const p = icacheAddress(c, i), page = p >> 12;
 	if (c->icacheTag[i] != DCACHE_NONE && p < RDRAM_SIZE && (n->pageFlags[page] & PAGE_CODE) && n64HoldsCode(n, page, p, 32)) {
 		blocksInvalidatePage(n, page);
@@ -291,7 +294,7 @@ static void cacheOp(struct N64* n, uint32_t op, uint64_t vaddr) {
 	bool const ihit = c->icacheTag[ii] == (p & ~31u);
 	switch ((op >> 16) & 31) {
 	case 0x00:
-		icacheSet(c, ii, p, false);
+		icacheSet(n, ii, p, false);
 		break;
 	case 0x04:
 		c->cop0[CP0_TAGLO] = (c->icachePtag[ii] >> 12) << 8 | (c->icacheTag[ii] != DCACHE_NONE ? 0x80 : 0);
@@ -301,7 +304,7 @@ static void cacheOp(struct N64* n, uint32_t op, uint64_t vaddr) {
 		break;
 	case 0x10:
 		if (ihit) {
-			icacheSet(c, ii, c->icachePtag[ii], false);
+			icacheSet(n, ii, c->icachePtag[ii], false);
 		}
 		break;
 	case 0x14:
@@ -369,6 +372,7 @@ void cpuReset(struct N64* n) {
 	memset(c, 0, sizeof(*c));
 	memset(c->dcacheTag, 0xFF, sizeof(c->dcacheTag));
 	memset(c->icacheTag, 0xFF, sizeof(c->icacheTag));
+	++n->linesGen, ++n->tagsGen;
 	memset(c->openRow, 0xFF, sizeof(c->openRow));
 	fpuHostRound(c, 0);
 	cpuTlbChanged(n);

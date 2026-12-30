@@ -190,21 +190,24 @@ static inline __attribute__((always_inline)) uint8_t* cachedWrite(struct N64* n,
 	return &n->rdram[p];
 }
 
-// Whether the I-cache has every line of the block, holding what RDRAM does.
-bool cpuPlainLines(const struct N64* n, const struct Block* b) {
+// Whether the I-cache has every line of the block, holding what RDRAM does. What they hold is compared
+// once: a fill brings what RDRAM has, a write to RDRAM there drops the block, and linesGen counts the rest.
+bool cpuPlainLines(const struct N64* n, struct Block* b) {
 	const struct CPU* c = &n->cpu;
 	uint32_t const end = b->paddr + 4 * b->count;
+	bool const same = n->compat || b->linesGen == n->linesGen;
 	for (uint32_t p = b->paddr & ~31u, i = b->vaddr >> 5; p < end; p += 32, ++i) {
 		if (c->icacheTag[i & 511] != p) {
 			return false;
 		}
-		if (!n->compat && memcmp(c->icacheData[i & 511], &n->rdram[p], 32)) {
+		if (!same && memcmp(c->icacheData[i & 511], &n->rdram[p], 32)) {
 			uint32_t const from = p < b->paddr ? b->paddr : p, to = p + 32 < end ? p + 32 : end;
 			if (memcmp(&c->icacheData[i & 511][from & 31], &n->rdram[from], to - from)) {
 				return false;
 			}
 		}
 	}
+	b->linesGen = n->linesGen, b->tagsGen = n->tagsGen;
 	return true;
 }
 

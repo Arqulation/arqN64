@@ -228,6 +228,7 @@ static struct Block* compile(struct N64* n, uint32_t vaddr, uint32_t paddr) {
 	if (!b) {
 		return NULL;
 	}
+	b->linesGen = n->linesGen - 1, b->tagsGen = n->tagsGen - 1;
 	uint32_t count = 0, a = paddr;
 	// The end of the last branch gone past: a block that stops at CPU_BLOCK_MAX after one ends there
 	// instead, where the code past it would start its own block.
@@ -632,7 +633,7 @@ void blocksRun(struct N64* n) {
 		if (!n->useJit && (je->code != b || je->gen != jitTag(n, v)) && jitTag(n, v) < RDRAM_SIZE) {
 			*je = (struct JitEntry) { v, jitTag(n, v), b };
 		}
-		if (b->cycles && c->nextPc == c->pc + 4 && !c->stall && (n->fast || cpuPlainLines(n, b)) && cpuJitReady(n) && n->cycles + b->cycles < n->jitLimit) {
+		if (b->cycles && c->nextPc == c->pc + 4 && !c->stall && (n->fast || cpuPlainCached(n, b)) && cpuJitReady(n) && n->cycles + b->cycles < n->jitLimit) {
 			n->fast ? cpuPlainRun(n, b) : cpuPlainRunCaches(n, b);
 			continue;
 		}

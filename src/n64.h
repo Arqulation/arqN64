@@ -281,6 +281,9 @@ struct Block {
 	// For cpuPlainRun: the most cycles it takes (0 when it can't run there), the mark it leaves and
 	// the marks it waits for (cpuLoadMark), and each instruction's kind and the cycles before it.
 	uint32_t cycles;
+	// N64.linesGen and tagsGen when the I-cache was last seen to have every line of it, holding what RDRAM
+	// does (cpuPlainLines).
+	uint32_t linesGen, tagsGen;
 	uint8_t mark, waits[2];
 	// A loop onto itself that only waits: every pass the same while what it loads is. The register its
 	// delay slot loads for the next pass's branch, as blockPollPass has it.
@@ -611,6 +614,9 @@ struct N64 {
 	struct SpanBuffer spans;
 	// The times the GPU was lost under this machine, and whether it draws without one since (n64GpuLost).
 	int gpuLosses, gpuGone;
+	// Counts the times the I-cache's lines may have come to hold something else than RDRAM with no fill and no
+	// write to RDRAM: a tag stored by hand, a state loaded. And every change of a line's tag.
+	uint32_t linesGen, tagsGen;
 };
 
 // n64.c
@@ -708,9 +714,14 @@ void cpuException(struct N64*, int code, int coprocessor);
 void cpuCheckInterrupts(struct N64*);
 uint32_t cpuCount(struct N64*);
 void cpuPlainPrepare(const struct N64*, struct Block*);
-bool cpuPlainRun(struct N64*, const struct Block*);
-bool cpuPlainRunCaches(struct N64*, const struct Block*);
-bool cpuPlainLines(const struct N64*, const struct Block*);
+bool cpuPlainRun(struct N64*, struct Block*);
+bool cpuPlainRunCaches(struct N64*, struct Block*);
+bool cpuPlainLines(const struct N64*, struct Block*);
+
+// cpuPlainLines, asked only when a line of the I-cache has changed since it last said yes.
+static inline bool cpuPlainCached(const struct N64* n, struct Block* b) {
+	return b->tagsGen == n->tagsGen || cpuPlainLines(n, b);
+}
 void cpuRun(struct N64*);
 bool cpuPeekAddress(struct N64*, uint64_t vaddr, uint32_t* paddr);
 bool cpuCodeAddress(struct N64*, uint64_t vaddr, uint32_t* paddr);

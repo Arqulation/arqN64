@@ -469,6 +469,7 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 	memset(n->rdram + ram, 0, RDRAM_SIZE - ram);
 	memset(n->dirtyPages, 0, sizeof(n->dirtyPages));
 	cpuCachesFromState(n, keptData);
+	++n->linesGen, ++n->tagsGen;
 	at += ram;
 	if (!keepGl) {
 		unpackHidden(n->hidden, at, ram / 8);
