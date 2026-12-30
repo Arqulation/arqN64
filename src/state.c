@@ -468,11 +468,19 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 		glrQuickLoaded(n);
 	}
 	at += RDP_SAVED;
-	if ((h.has & HAS_HLE) && (n->hle || (n->hle = calloc(1, hleSize())))) {
+	// A state from before the first list or sound task has neither: what a field that's gone back over made of
+	// them goes too.
+	if (!(h.has & HAS_HLE)) {
+		free(n->hle);
+		n->hle = NULL;
+	} else if (n->hle || (n->hle = calloc(1, hleSize()))) {
 		memcpy(n->hle, at, hleStateSize());
 	}
 	at += hleStateSize();
-	if ((h.has & HAS_AUDIO) && (n->hleAudio || (n->hleAudio = audioHleNew()))) {
+	if (!(h.has & HAS_AUDIO)) {
+		free(n->hleAudio);
+		n->hleAudio = NULL;
+	} else if (n->hleAudio || (n->hleAudio = audioHleNew())) {
 		memcpy(n->hleAudio, at, audioHleStateSize());
 	}
 	return true;
