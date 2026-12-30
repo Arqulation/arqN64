@@ -1089,11 +1089,11 @@ static void cop0Execute(struct N64* n, uint32_t op) {
 	}
 }
 
-// In mle accuracy, an unmapped access within 64 KiB of address zero (a null pointer) reads
+// In mle and hle accuracy, an unmapped access within 64 KiB of address zero (a null pointer) reads
 // zero and writes nothing instead of missing the TLB.
 static bool nullAccess(struct N64* n, uint64_t vaddr) {
 	uint32_t v = (uint32_t) vaddr, p;
-	return n->compat && (v < 0x10000 || v >= 0xFFFF0000u) && !cpuPeekAddress(n, vaddr, &p);
+	return n->emulatorLike && (v < 0x10000 || v >= 0xFFFF0000u) && !cpuPeekAddress(n, vaddr, &p);
 }
 
 // Big-endian bytes, as RDRAM and the cache lines hold them.
