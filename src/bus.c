@@ -390,7 +390,29 @@ static uint64_t piDmaCycles(struct N64* n, uint32_t cart, uint32_t len) {
 	return (uint64_t) (14 + t[0] + 1) * pages + (uint64_t) (t[1] + 1 + t[3] + 1) * len / 2 + buffers * 28 + partial;
 }
 
+// A tool that many hacks of a 1996 3D platformer were made with puts the sounds' table of banks at 0x803D0000,
+// inside the last of the game's three pictures. On a console, and with every renderer here, the game's own
+// drawing goes over it and the next song crashes; the emulators those hacks were made on never put pictures in
+// RDRAM. In mle and hle the table goes to RDRAM the game leaves alone, by the two instructions that say where.
+static void hackBankTable(struct N64* n) {
+	enum { CODE = 0x3198B4, TABLE_HIGH = 0x8036, TABLE_LOW = 0x8000 };
+	static const uint32_t made[] = { 0x3C02803D, 0x34420000, 0x3C038022, 0x24636B58 };
+	for (int i = 0; i < 4; ++i) {
+		const uint8_t* b = &n->rdram[CODE + i * 4];
+		if (((uint32_t) b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3]) != made[i]) {
+			return;
+		}
+	}
+	const uint8_t moved[] = { 0x3C, 0x02, TABLE_HIGH >> 8, TABLE_HIGH & 0xFF, 0x34, 0x42, TABLE_LOW >> 8, TABLE_LOW & 0xFF };
+	n64RdramWrite(n, CODE, sizeof(moved));
+	memcpy(&n->rdram[CODE], moved, sizeof(moved));
+}
+
 static void piDma(struct N64* n, uint32_t len, bool toRdram) {
+	// The game's first after the boot's, which checks the code it loaded: the game's sound isn't set up yet.
+	if (n->emulatorLike && n->stats.piDmas == 1) {
+		hackBankTable(n);
+	}
 	uint32_t const cart = n->pi.cartAddr;
 	// Hacks made on emulators ask for copies of no bytes, which the register makes 16 MiB: over all of RDRAM
 	// on a console. Those emulators end one that doesn't fit at once, copying nothing.
