@@ -376,7 +376,12 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 	n->rdram = was->rdram, n->hidden = was->hidden, n->rom = was->rom, n->romSize = was->romSize;
 	n->cheat.flash = was->cheat.flash;
 	n->rdp = was->rdp, n->hle = was->hle, n->hleAudio = was->hleAudio, n->isViewer = was->isViewer;
-	n->hleCheck = was->hleCheck, n->gfxRsp = was->gfxRsp, n->hleShortTasks = was->hleShortTasks, n->fle = was->fle, n->slice = was->slice, n->accuracy = was->accuracy, n->compat = was->compat, n->opCycles = was->opCycles, n->emulatorLike = was->emulatorLike, n->rspPlainTiming = was->rspPlainTiming, n->fast = was->fast;
+	n->hleCheck = was->hleCheck, n->gfxRsp = was->gfxRsp, n->hleShortTasks = was->hleShortTasks, n->fle = was->fle, n->slice = was->slice, n->accuracy = was->accuracy, n->compat = was->compat, n->emulatorLike = was->emulatorLike, n->rspPlainTiming = was->rspPlainTiming;
+	// Fast's CPU has the caches' timing for its first fields, then goes without: a state from before the change
+	// goes back to it, its caches as they were (n64RunField).
+	n->fast = n->accuracy == ACCURACY_HLE ? n->fast : was->fast;
+	bool const sameTiming = n->fast == was->fast;
+	n->opCycles = sameTiming ? was->opCycles : n->fast ? 2 : 1;
 	n->ocWantNum = was->ocWantNum, n->ocWantDen = was->ocWantDen;
 	// The GL renderer kept, its pages stay flagged for giving back what it drew.
 	for (uint32_t p = 0; p < (RDRAM_SIZE >> 12); ++p) {
@@ -439,6 +444,12 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 	// Compiled code checks addresses against the memory there was.
 	if (!sameRam) {
 		blocksFree(n);
+	}
+	if (!sameTiming) {
+		blocksFree(n);
+		jitFree(n);
+		n->vpageFillCount = VPAGE_FILLED + 1;
+		cpuTlbChanged(n);
 	}
 	// Code that differs in the state's RDRAM is compiled again (above the RDRAM the console has, the
 	// state's is zeros).
