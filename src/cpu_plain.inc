@@ -2,12 +2,17 @@
 // instruction at a time, with the timer and the interrupts looked at once for the block
 // (cpuJitReady), as compiled code has them. An instruction that could change either, or raise an
 // exception, goes through execute with the CPU's state as it wants it.
+#define PLAIN_KINDS(X) \
+	X(SLOW) X(NOP) X(ADDIU) X(LUI) X(ORI) X(ANDI) X(XORI) X(SLTI) X(SLTIU) X(ADDI) X(DADDIU) X(SLL) \
+	X(SRL) X(SRA) X(SLLV) X(SRLV) X(SRAV) X(ADDU) X(SUBU) X(ADD) X(AND) X(OR) X(XOR) X(NOR) X(SLT) \
+	X(SLTU) X(DADDU) X(DSLL32) X(DSRL32) X(DSRA32) X(MFLO) X(MFHI) X(MULT) X(MULTU) X(LB) X(LBU) X(LH) \
+	X(LHU) X(LW) X(LWU) X(LD) X(LWC1) X(LDC1) X(SB) X(SH) X(SW) X(SD) X(SWC1) X(SDC1) X(FPU) X(BC1) \
+	X(J) X(JAL) X(JR) X(JALR) X(BEQ) X(BNE) X(BLEZ) X(BGTZ) X(BLTZ) X(BGEZ) X(BEQL) X(BNEL) X(BLEZL) \
+	X(BGTZL) X(END)
 enum {
-	P_SLOW, P_NOP, P_ADDIU, P_LUI, P_ORI, P_ANDI, P_XORI, P_SLTI, P_SLTIU, P_ADDI, P_DADDIU,
-	P_SLL, P_SRL, P_SRA, P_SLLV, P_SRLV, P_SRAV, P_ADDU, P_SUBU, P_ADD, P_AND, P_OR, P_XOR, P_NOR, P_SLT, P_SLTU,
-	P_DADDU, P_DSLL32, P_DSRL32, P_DSRA32, P_MFLO, P_MFHI, P_MULT, P_MULTU,
-	P_LB, P_LBU, P_LH, P_LHU, P_LW, P_LWU, P_LD, P_LWC1, P_LDC1, P_SB, P_SH, P_SW, P_SD, P_SWC1, P_SDC1,
-	P_FPU, P_BC1, P_J, P_JAL, P_JR, P_JALR, P_BEQ, P_BNE, P_BLEZ, P_BGTZ, P_BLTZ, P_BGEZ, P_BEQL, P_BNEL, P_BLEZL, P_BGTZL
+#define X(kind) P_##kind,
+	PLAIN_KINDS(X)
+#undef X
 };
 
 uint8_t cpuPlainKind(uint32_t op) {
@@ -97,8 +102,35 @@ uint8_t cpuPlainKind(uint32_t op) {
 	return kind != P_SLOW && !into ? P_NOP : kind;
 }
 
-bool cpuPlainStall(uint32_t before, uint32_t op) {
-	return cpuLoadStall(op, cpuLoadMark(before));
+// The jumps and branches whose delay slot this loop runs too.
+static bool plainBranch(uint8_t kind) {
+	return kind == P_BC1 || (kind >= P_J && kind <= P_BGTZL);
+}
+
+// What cpuPlainRun wants to know of a block beforehand: each instruction's kind and the cycles from
+// the block's start to it (all fixed but for what goes through execute), and the marks its first
+// instruction waits for. A block it can't take whole (a branch without its delay slot, or with
+// another branch there) has no length.
+void cpuPlainPrepare(const struct N64* n, struct Block* b) {
+	uint32_t cycles = 0;
+	bool whole = true;
+	for (uint32_t i = 0; i < b->count; ++i) {
+		uint32_t const op = b->ops[i];
+		uint8_t const kind = b->kind[i] = cpuPlainKind(op);
+		b->before[i] = (uint16_t) cycles;
+		cycles += n->opCycles + (i && cpuLoadStall(op, cpuLoadMark(b->ops[i - 1])));
+		cycles += kind == P_MULT || kind == P_MULTU ? 4 : kind == P_FPU && cpuFpuOp(op) ? fpuCycles((op >> 21) & 31, op & 0x3F) : 0;
+		if (plainBranch(kind)) {
+			whole = whole && i + 2 == b->count && !plainBranch(cpuPlainKind(b->ops[i + 1]));
+		}
+	}
+	b->kind[b->count] = P_END;
+	b->ops[b->count] = 0;
+	b->before[b->count] = (uint16_t) cycles;
+	b->cycles = whole ? cycles + 2 : 0;
+	b->mark = cpuLoadMark(b->ops[b->count - 1]);
+	b->waits[0] = b->waits[1] = 0;
+	cpuStallMarks(b->ops[0], b->waits);
 }
 
 // RDRAM for a load of size bytes at vaddr, or NULL for the way through the bus.
@@ -128,194 +160,197 @@ static inline __attribute__((always_inline)) void plainWord(uint8_t* to, uint32_
 	memcpy(to, &swapped, 4);
 }
 
-void cpuPlainRun(struct N64* n, const uint32_t* ops, const uint8_t* kinds, const uint8_t* stalls, uint32_t count) {
+// Runs from the block at the pc into the ones it goes to, as long as they are known and end before
+// limit. False when cpuJitReady must look again: something out of the straight line happened.
+bool cpuPlainRun(struct N64* n, const struct Block* b) {
+#define X(kind) &&on##kind,
+	static const void* const labels[] = { PLAIN_KINDS(X) };
+#undef X
 	struct CPU* c = &n->cpu;
 	uint64_t* const r = c->gpr;
-	uint64_t const base = c->pc, limit = n->jitLimit;
-	uint32_t const each = n->opCycles, gen = n->blockGen, code = n->codeGen;
+	uint64_t const limit = n->jitLimit;
 	bool const fpu = c->cop0[CP0_STATUS] & ST_CU1, fr = c->cop0[CP0_STATUS] & ST_FR;
-	uint64_t cycles = n->cycles, after = 0;
-	// The last instruction's mark isn't its own where execute said otherwise (an uncached load).
-	bool delay = false, told = true, marked = cpuLoadStall(ops[0], c->loadMark);
-	uint32_t i = 0;
+	// Where it goes from the block: on, but for a branch.
+	uint64_t base = c->pc, after = base + 4 * (uint64_t) b->count;
+	uint8_t mark = c->loadMark;
+	// The cycle the block's instructions count theirs from; the first one's wait for the instruction before.
+	bool waits = mark && (mark == b->waits[0] || mark == b->waits[1]);
+	uint64_t cycles = n->cycles + waits;
+	const uint32_t* ops = b->ops;
+	const uint8_t* kinds = b->kind;
+	uint32_t i = 0, op = ops[0];
 	uint8_t* at;
+#define ON(kind) on##kind:
+#define DONE { ++i; op = ops[i]; goto *labels[kinds[i]]; }
 #define NEXT (base + 4 * (uint64_t) i + 4)
-#define JUMP(taken, to) { if (delay) { goto out; } bool const goes = (taken); after = goes ? (to) : NEXT + 4; cycles += each + marked; delay = true; ++i; marked = i < count && stalls[i]; continue; }
-#define LIKELY(taken) { if (delay) { goto out; } if (taken) { after = NEXT + (IMM << 2); cycles += each + marked; delay = true; ++i; marked = i < count && stalls[i]; continue; } \
-	cycles += each + marked + 1; i += 2; c->loadMark = 0; n->cycles = cycles; c->pc = base + 4 * (uint64_t) i; c->nextPc = c->pc + 4; c->nextInDelay = false; return; }
-	for (; i < count && cycles < limit; told = false) {
-	again:;
-		uint32_t const op = ops[i];
-		switch (kinds[i]) {
-		case P_NOP: break;
-		case P_ADDIU: r[RT] = sext32((uint32_t) (r[RS] + IMM)); break;
-		case P_LUI: r[RT] = sext32((uint32_t) UIMM << 16); break;
-		case P_ORI: r[RT] = r[RS] | UIMM; break;
-		case P_ANDI: r[RT] = r[RS] & UIMM; break;
-		case P_XORI: r[RT] = r[RS] ^ UIMM; break;
-		case P_SLTI: r[RT] = (int64_t) r[RS] < (int64_t) IMM; break;
-		case P_SLTIU: r[RT] = r[RS] < IMM; break;
-		case P_ADDI: {
-			int32_t v;
-			if (__builtin_add_overflow((int32_t) r[RS], (int32_t) IMM, &v)) goto slow;
-			r[RT] = sext32((uint32_t) v);
-			break;
-		}
-		case P_ADD: {
-			int32_t v;
-			if (__builtin_add_overflow((int32_t) r[RS], (int32_t) r[RT], &v)) goto slow;
-			r[RD] = sext32((uint32_t) v);
-			break;
-		}
-		case P_DADDIU: r[RT] = r[RS] + IMM; break;
-		case P_SLL: r[RD] = sext32((uint32_t) r[RT] << SA); break;
-		case P_SRL: r[RD] = sext32((uint32_t) r[RT] >> SA); break;
-		case P_SRA: r[RD] = sext32((uint32_t) ((int64_t) r[RT] >> SA)); break;
-		case P_SLLV: r[RD] = sext32((uint32_t) r[RT] << (r[RS] & 31)); break;
-		case P_SRLV: r[RD] = sext32((uint32_t) r[RT] >> (r[RS] & 31)); break;
-		case P_SRAV: r[RD] = sext32((uint32_t) ((int64_t) r[RT] >> (r[RS] & 31))); break;
-		case P_ADDU: r[RD] = sext32((uint32_t) (r[RS] + r[RT])); break;
-		case P_SUBU: r[RD] = sext32((uint32_t) (r[RS] - r[RT])); break;
-		case P_AND: r[RD] = r[RS] & r[RT]; break;
-		case P_OR: r[RD] = r[RS] | r[RT]; break;
-		case P_XOR: r[RD] = r[RS] ^ r[RT]; break;
-		case P_NOR: r[RD] = ~(r[RS] | r[RT]); break;
-		case P_SLT: r[RD] = (int64_t) r[RS] < (int64_t) r[RT]; break;
-		case P_SLTU: r[RD] = r[RS] < r[RT]; break;
-		case P_DADDU: r[RD] = r[RS] + r[RT]; break;
-		case P_DSLL32: r[RD] = r[RT] << (SA + 32); break;
-		case P_DSRL32: r[RD] = r[RT] >> (SA + 32); break;
-		case P_DSRA32: r[RD] = (uint64_t) ((int64_t) r[RT] >> (SA + 32)); break;
-		case P_MFLO: r[RD] = c->lo; break;
-		case P_MFHI: r[RD] = c->hi; break;
-		case P_MULT: {
-			int64_t const v = (int64_t) (r[RS] * (uint64_t) ((int64_t) (r[RT] << 29) >> 29));
-			c->lo = sext32((uint32_t) v), c->hi = sext32((uint32_t) ((uint64_t) v >> 32));
-			cycles += 4;
-			break;
-		}
-		case P_MULTU: {
-			uint64_t const v = (uint64_t) (uint32_t) r[RS] * (uint32_t) r[RT];
-			c->lo = sext32((uint32_t) v), c->hi = sext32((uint32_t) (v >> 32));
-			cycles += 4;
-			break;
-		}
-		case P_LB: if (!(at = plainRead(n, r[RS] + IMM, 1))) goto slow; r[RT] = (uint64_t) (int64_t) (int8_t) *at; break;
-		case P_LBU: if (!(at = plainRead(n, r[RS] + IMM, 1))) goto slow; r[RT] = *at; break;
-		case P_LH: if (!(at = plainRead(n, r[RS] + IMM, 2))) goto slow; r[RT] = (uint64_t) (int64_t) (int16_t) (at[0] << 8 | at[1]); break;
-		case P_LHU: if (!(at = plainRead(n, r[RS] + IMM, 2))) goto slow; r[RT] = (uint16_t) (at[0] << 8 | at[1]); break;
-		case P_LW: if (!(at = plainRead(n, r[RS] + IMM, 4))) goto slow; r[RT] = sext32(be32(at)); break;
-		case P_LWU: if (!(at = plainRead(n, r[RS] + IMM, 4))) goto slow; r[RT] = be32(at); break;
-		case P_LD: if (!(at = plainRead(n, r[RS] + IMM, 8))) goto slow; r[RT] = (uint64_t) be32(at) << 32 | be32(at + 4); break;
-		case P_LWC1: {
-			if (!fpu || !(at = plainRead(n, r[RS] + IMM, 4))) goto slow;
-			int const ft = RT;
-			if (fr || !(ft & 1)) c->fpr[ft] = (c->fpr[ft] & ~0xFFFFFFFFull) | be32(at);
-			else c->fpr[ft & ~1] = (c->fpr[ft & ~1] & 0xFFFFFFFFull) | (uint64_t) be32(at) << 32;
-			break;
-		}
-		case P_LDC1: if (!fpu || !(at = plainRead(n, r[RS] + IMM, 8))) goto slow; c->fpr[fr ? RT : RT & ~1u] = (uint64_t) be32(at) << 32 | be32(at + 4); break;
-		case P_SW: if (!(at = plainWrite(n, r[RS] + IMM, 4))) goto slow; plainWord(at, (uint32_t) r[RT]); break;
-		case P_SWC1: {
-			if (!fpu || !(at = plainWrite(n, r[RS] + IMM, 4))) goto slow;
-			plainWord(at, fr || !(RT & 1) ? (uint32_t) c->fpr[RT] : (uint32_t) (c->fpr[RT & ~1u] >> 32));
-			break;
-		}
-		case P_SD: if (!(at = plainWrite(n, r[RS] + IMM, 8))) goto slow; plainWord(at, (uint32_t) (r[RT] >> 32)); plainWord(at + 4, (uint32_t) r[RT]); break;
-		case P_SDC1: {
-			if (!fpu || !(at = plainWrite(n, r[RS] + IMM, 8))) goto slow;
-			uint64_t const v = c->fpr[fr ? RT : RT & ~1u];
-			plainWord(at, (uint32_t) (v >> 32)); plainWord(at + 4, (uint32_t) v);
-			break;
-		}
-		case P_SB: if (!(at = plainWrite(n, r[RS] + IMM, 1))) goto slow; *at = (uint8_t) r[RT]; break;
-		case P_SH: if (!(at = plainWrite(n, r[RS] + IMM, 2))) goto slow; at[0] = (uint8_t) (r[RT] >> 8), at[1] = (uint8_t) r[RT]; break;
-		case P_FPU:
-			if (!fpu) goto slow;
-			fpuExecuteFast(n, op);
-			cycles += c->stall;
-			c->stall = 0;
-			break;
-		case P_BC1: {
-			if (!fpu || delay) goto slow;
-			fpuClearCauses(n);
-			bool const taken = ((c->fcr31 >> 23) & 1) == (RT & 1);
-			if (RT & 2) LIKELY(taken)
-			JUMP(taken, NEXT + (IMM << 2))
-		}
-		case P_J: JUMP(true, (NEXT & ~0x0FFFFFFFull) | (uint64_t) (op & 0x03FFFFFF) << 2)
-		case P_JAL: if (delay) goto out; r[31] = NEXT + 4; JUMP(true, (NEXT & ~0x0FFFFFFFull) | (uint64_t) (op & 0x03FFFFFF) << 2)
-		case P_JR: JUMP(true, r[RS])
-		case P_JALR: {
-			if (delay) goto out;
-			uint64_t const to = r[RS];
-			r[RD] = NEXT + 4;
-			JUMP(true, to)
-		}
-		case P_BEQ: JUMP(r[RS] == r[RT], NEXT + (IMM << 2))
-		case P_BNE: JUMP(r[RS] != r[RT], NEXT + (IMM << 2))
-		case P_BLEZ: JUMP((int64_t) r[RS] <= 0, NEXT + (IMM << 2))
-		case P_BGTZ: JUMP((int64_t) r[RS] > 0, NEXT + (IMM << 2))
-		case P_BLTZ: JUMP((int64_t) r[RS] < 0, NEXT + (IMM << 2))
-		case P_BGEZ: JUMP((int64_t) r[RS] >= 0, NEXT + (IMM << 2))
-		case P_BEQL: LIKELY(r[RS] == r[RT])
-		case P_BNEL: LIKELY(r[RS] != r[RT])
-		case P_BLEZL: LIKELY((int64_t) r[RS] <= 0)
-		case P_BGTZL: LIKELY((int64_t) r[RS] > 0)
-		default:
-		slow: {
-			// The state as cpuStepOp leaves it for execute, which times the instruction itself.
-			uint64_t const pc = base + 4 * (uint64_t) i;
-			n->cycles = cycles;
-			c->curPc = pc;
-			c->inDelay = delay;
-			c->nextInDelay = false;
-			c->pc = delay ? after : pc + 4;
-			c->nextPc = c->pc + 4;
-			c->cachedAccess = true;
-			c->loadMark = marked && i ? cpuLoadMark(ops[i - 1]) : marked ? c->loadMark : 0;
-			uint64_t const status = c->cop0[CP0_STATUS], went = c->pc;
-			execute(n, op);
-			r[0] = 0;
-			cycles = n->cycles + each + c->stall;
-			c->stall = 0;
-			n->cycles = cycles;
-			++i;
-			// Anything out of the straight line, and anything an interrupt or the timer may hang on.
-			if (delay || c->pc != went || c->nextInDelay || c->intHold || n->blockGen != gen || n->codeGen != code || c->cop0[CP0_STATUS] != status ||
-			    op >> 26 == 0x10 || interruptPending(n) || i >= count || n->eventAt < limit) {
-				return;
-			}
-			marked = c->loadMark && stalls[i];
-			told = true;
-			goto next;
-		}
-		}
-		cycles += each + marked;
-		++i;
-		if (delay) {
-			// The delay slot done: where the branch goes.
-			c->loadMark = cpuLoadMark(op);
-			n->cycles = cycles;
-			c->pc = after;
-			c->nextPc = after + 4;
-			c->nextInDelay = false;
-			return;
-		}
-		marked = i < count && stalls[i];
-		continue;
-	next:
-		if (i >= count || cycles >= limit) goto out;
-		goto again;
+#define JUMP(taken, to) { after = (taken) ? (to) : NEXT + 4; DONE }
+#define LIKELY(taken) { if (taken) { after = NEXT + (IMM << 2); DONE } \
+	cycles += b->before[i + 1] + 1; mark = 0; after = NEXT + 4; goto leave; }
+	goto *labels[kinds[0]];
+	ON(NOP) DONE
+	ON(ADDIU) r[RT] = sext32((uint32_t) (r[RS] + IMM)); DONE
+	ON(LUI) r[RT] = sext32((uint32_t) UIMM << 16); DONE
+	ON(ORI) r[RT] = r[RS] | UIMM; DONE
+	ON(ANDI) r[RT] = r[RS] & UIMM; DONE
+	ON(XORI) r[RT] = r[RS] ^ UIMM; DONE
+	ON(SLTI) r[RT] = (int64_t) r[RS] < (int64_t) IMM; DONE
+	ON(SLTIU) r[RT] = r[RS] < IMM; DONE
+	ON(ADDI) {
+		int32_t v;
+		if (__builtin_add_overflow((int32_t) r[RS], (int32_t) IMM, &v)) goto slow;
+		r[RT] = sext32((uint32_t) v);
+		DONE
 	}
-out:
-	if (!told) {
-		c->loadMark = cpuLoadMark(ops[i - 1]);
+	ON(ADD) {
+		int32_t v;
+		if (__builtin_add_overflow((int32_t) r[RS], (int32_t) r[RT], &v)) goto slow;
+		r[RD] = sext32((uint32_t) v);
+		DONE
+	}
+	ON(DADDIU) r[RT] = r[RS] + IMM; DONE
+	ON(SLL) r[RD] = sext32((uint32_t) r[RT] << SA); DONE
+	ON(SRL) r[RD] = sext32((uint32_t) r[RT] >> SA); DONE
+	ON(SRA) r[RD] = sext32((uint32_t) ((int64_t) r[RT] >> SA)); DONE
+	ON(SLLV) r[RD] = sext32((uint32_t) r[RT] << (r[RS] & 31)); DONE
+	ON(SRLV) r[RD] = sext32((uint32_t) r[RT] >> (r[RS] & 31)); DONE
+	ON(SRAV) r[RD] = sext32((uint32_t) ((int64_t) r[RT] >> (r[RS] & 31))); DONE
+	ON(ADDU) r[RD] = sext32((uint32_t) (r[RS] + r[RT])); DONE
+	ON(SUBU) r[RD] = sext32((uint32_t) (r[RS] - r[RT])); DONE
+	ON(AND) r[RD] = r[RS] & r[RT]; DONE
+	ON(OR) r[RD] = r[RS] | r[RT]; DONE
+	ON(XOR) r[RD] = r[RS] ^ r[RT]; DONE
+	ON(NOR) r[RD] = ~(r[RS] | r[RT]); DONE
+	ON(SLT) r[RD] = (int64_t) r[RS] < (int64_t) r[RT]; DONE
+	ON(SLTU) r[RD] = r[RS] < r[RT]; DONE
+	ON(DADDU) r[RD] = r[RS] + r[RT]; DONE
+	ON(DSLL32) r[RD] = r[RT] << (SA + 32); DONE
+	ON(DSRL32) r[RD] = r[RT] >> (SA + 32); DONE
+	ON(DSRA32) r[RD] = (uint64_t) ((int64_t) r[RT] >> (SA + 32)); DONE
+	ON(MFLO) r[RD] = c->lo; DONE
+	ON(MFHI) r[RD] = c->hi; DONE
+	ON(MULT) {
+		int64_t const v = (int64_t) (r[RS] * (uint64_t) ((int64_t) (r[RT] << 29) >> 29));
+		c->lo = sext32((uint32_t) v), c->hi = sext32((uint32_t) ((uint64_t) v >> 32));
+		DONE
+	}
+	ON(MULTU) {
+		uint64_t const v = (uint64_t) (uint32_t) r[RS] * (uint32_t) r[RT];
+		c->lo = sext32((uint32_t) v), c->hi = sext32((uint32_t) (v >> 32));
+		DONE
+	}
+	ON(LB) if (!(at = plainRead(n, r[RS] + IMM, 1))) goto slow; r[RT] = (uint64_t) (int64_t) (int8_t) *at; DONE
+	ON(LBU) if (!(at = plainRead(n, r[RS] + IMM, 1))) goto slow; r[RT] = *at; DONE
+	ON(LH) if (!(at = plainRead(n, r[RS] + IMM, 2))) goto slow; r[RT] = (uint64_t) (int64_t) (int16_t) (at[0] << 8 | at[1]); DONE
+	ON(LHU) if (!(at = plainRead(n, r[RS] + IMM, 2))) goto slow; r[RT] = (uint16_t) (at[0] << 8 | at[1]); DONE
+	ON(LW) if (!(at = plainRead(n, r[RS] + IMM, 4))) goto slow; r[RT] = sext32(be32(at)); DONE
+	ON(LWU) if (!(at = plainRead(n, r[RS] + IMM, 4))) goto slow; r[RT] = be32(at); DONE
+	ON(LD) if (!(at = plainRead(n, r[RS] + IMM, 8))) goto slow; r[RT] = (uint64_t) be32(at) << 32 | be32(at + 4); DONE
+	ON(LWC1) {
+		if (!fpu || !(at = plainRead(n, r[RS] + IMM, 4))) goto slow;
+		int const ft = RT;
+		if (fr || !(ft & 1)) c->fpr[ft] = (c->fpr[ft] & ~0xFFFFFFFFull) | be32(at);
+		else c->fpr[ft & ~1] = (c->fpr[ft & ~1] & 0xFFFFFFFFull) | (uint64_t) be32(at) << 32;
+		DONE
+	}
+	ON(LDC1) if (!fpu || !(at = plainRead(n, r[RS] + IMM, 8))) goto slow; c->fpr[fr ? RT : RT & ~1u] = (uint64_t) be32(at) << 32 | be32(at + 4); DONE
+	ON(SW) if (!(at = plainWrite(n, r[RS] + IMM, 4))) goto slow; plainWord(at, (uint32_t) r[RT]); DONE
+	ON(SWC1) {
+		if (!fpu || !(at = plainWrite(n, r[RS] + IMM, 4))) goto slow;
+		plainWord(at, fr || !(RT & 1) ? (uint32_t) c->fpr[RT] : (uint32_t) (c->fpr[RT & ~1u] >> 32));
+		DONE
+	}
+	ON(SD) if (!(at = plainWrite(n, r[RS] + IMM, 8))) goto slow; plainWord(at, (uint32_t) (r[RT] >> 32)); plainWord(at + 4, (uint32_t) r[RT]); DONE
+	ON(SDC1) {
+		if (!fpu || !(at = plainWrite(n, r[RS] + IMM, 8))) goto slow;
+		uint64_t const v = c->fpr[fr ? RT : RT & ~1u];
+		plainWord(at, (uint32_t) (v >> 32)); plainWord(at + 4, (uint32_t) v);
+		DONE
+	}
+	ON(SB) if (!(at = plainWrite(n, r[RS] + IMM, 1))) goto slow; *at = (uint8_t) r[RT]; DONE
+	ON(SH) if (!(at = plainWrite(n, r[RS] + IMM, 2))) goto slow; at[0] = (uint8_t) (r[RT] >> 8), at[1] = (uint8_t) r[RT]; DONE
+	ON(FPU)
+		if (!fpu) goto slow;
+		fpuExecuteFast(n, op);
+		c->stall = 0;
+		DONE
+	ON(BC1) {
+		if (!fpu) goto slow;
+		fpuClearCauses(n);
+		bool const taken = ((c->fcr31 >> 23) & 1) == (RT & 1);
+		if (RT & 2) LIKELY(taken)
+		JUMP(taken, NEXT + (IMM << 2))
+	}
+	ON(J) JUMP(true, (NEXT & ~0x0FFFFFFFull) | (uint64_t) (op & 0x03FFFFFF) << 2)
+	ON(JAL) r[31] = NEXT + 4; JUMP(true, (NEXT & ~0x0FFFFFFFull) | (uint64_t) (op & 0x03FFFFFF) << 2)
+	ON(JR) JUMP(true, r[RS])
+	ON(JALR) {
+		uint64_t const to = r[RS];
+		r[RD] = NEXT + 4;
+		JUMP(true, to)
+	}
+	ON(BEQ) JUMP(r[RS] == r[RT], NEXT + (IMM << 2))
+	ON(BNE) JUMP(r[RS] != r[RT], NEXT + (IMM << 2))
+	ON(BLEZ) JUMP((int64_t) r[RS] <= 0, NEXT + (IMM << 2))
+	ON(BGTZ) JUMP((int64_t) r[RS] > 0, NEXT + (IMM << 2))
+	ON(BLTZ) JUMP((int64_t) r[RS] < 0, NEXT + (IMM << 2))
+	ON(BGEZ) JUMP((int64_t) r[RS] >= 0, NEXT + (IMM << 2))
+	ON(BEQL) LIKELY(r[RS] == r[RT])
+	ON(BNEL) LIKELY(r[RS] != r[RT])
+	ON(BLEZL) LIKELY((int64_t) r[RS] <= 0)
+	ON(BGTZL) LIKELY((int64_t) r[RS] > 0)
+	ON(SLOW)
+	slow: {
+		// The state as cpuStepOp leaves it for execute, which times the instruction itself.
+		bool const delay = i + 1 == b->count && i && plainBranch(kinds[i - 1]);
+		uint64_t const pc = base + 4 * (uint64_t) i, status = c->cop0[CP0_STATUS];
+		uint32_t const gen = n->blockGen, code = n->codeGen;
+		n->cycles = cycles + b->before[i] - (!i && waits);
+		c->curPc = pc;
+		c->inDelay = delay;
+		c->nextInDelay = false;
+		uint64_t const went = c->pc = delay ? after : pc + 4;
+		c->nextPc = went + 4;
+		c->cachedAccess = true;
+		c->loadMark = i ? cpuLoadMark(ops[i - 1]) : mark;
+		execute(n, op);
+		r[0] = 0;
+		n->cycles += n->opCycles + c->stall;
+		c->stall = 0;
+		// Anything out of the straight line, anything an interrupt or the timer may hang on, and a load
+		// the next instruction doesn't wait for after all.
+		if (delay || c->pc != went || c->nextInDelay || c->intHold || n->blockGen != gen || n->codeGen != code || c->cop0[CP0_STATUS] != status ||
+		    op >> 26 == 0x10 || interruptPending(n) || i + 1 >= b->count || c->loadMark != cpuLoadMark(op) ||
+		    n->eventAt < limit || n->cycles + b->cycles - b->before[i + 1] >= limit) {
+			return false;
+		}
+		cycles = n->cycles - b->before[i + 1];
+		DONE
+	}
+	ON(END)
+	cycles += b->before[i];
+	mark = b->mark;
+leave:;
+	uint32_t const v = (uint32_t) after;
+	const struct JitEntry* je = &n->jitTable[(v >> 2) & (JIT_TABLE_SIZE - 1)];
+	if (je->vaddr == v && je->gen == jitTag(n, v) && after == (uint64_t) (int64_t) (int32_t) v) {
+		b = je->code;
+		if (b->cycles && cycles + b->cycles < limit) {
+			waits = mark && (mark == b->waits[0] || mark == b->waits[1]);
+			cycles += waits;
+			base = after, after = base + 4 * (uint64_t) b->count;
+			ops = b->ops, kinds = b->kind;
+			i = 0, op = ops[0];
+			goto *labels[kinds[0]];
+		}
 	}
 	n->cycles = cycles;
-	c->pc = base + 4 * (uint64_t) i;
-	c->nextPc = delay ? after : c->pc + 4;
-	c->nextInDelay = delay;
+	c->pc = after;
+	c->nextPc = after + 4;
+	c->nextInDelay = false;
+	c->loadMark = mark;
+	return true;
+#undef ON
+#undef DONE
 #undef NEXT
 #undef JUMP
 #undef LIKELY

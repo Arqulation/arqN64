@@ -270,6 +270,22 @@ struct JitEntry {
 	void* code;
 };
 
+// A straight run of instructions from cached RDRAM (blocks.c).
+enum { CPU_BLOCK_MAX = 64 };
+struct Block {
+	void* code;
+	// The virtual address the code was compiled for (TLB-mapped code can move).
+	uint32_t vaddr;
+	uint32_t count;
+	uint32_t ops[CPU_BLOCK_MAX + 1];
+	// For cpuPlainRun: the most cycles it takes (0 when it can't run there), the mark it leaves and
+	// the marks it waits for (cpuLoadMark), and each instruction's kind and the cycles before it.
+	uint32_t cycles;
+	uint8_t mark, waits[2];
+	uint8_t kind[CPU_BLOCK_MAX + 1];
+	uint16_t before[CPU_BLOCK_MAX + 1];
+};
+
 // The 64DD drive (dd.c): IPL ROM, disk (SDK layout) and where its LBAs are, buffers and registers.
 struct DD {
 	uint8_t* ipl;
@@ -688,6 +704,8 @@ bool cpuJitStep(struct N64*, uint32_t op);
 void cpuException(struct N64*, int code, int coprocessor);
 void cpuCheckInterrupts(struct N64*);
 uint32_t cpuCount(struct N64*);
+void cpuPlainPrepare(const struct N64*, struct Block*);
+bool cpuPlainRun(struct N64*, const struct Block*);
 void cpuRun(struct N64*);
 bool cpuPeekAddress(struct N64*, uint64_t vaddr, uint32_t* paddr);
 bool cpuCodeAddress(struct N64*, uint64_t vaddr, uint32_t* paddr);
