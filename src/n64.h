@@ -363,8 +363,8 @@ struct N64 {
 	bool pifJoybus, pifChallenged;
 	uint8_t eeprom[2048];
 	bool eeprom16k;
-	// The PI keeps its hardware timing in mle accuracy; the SI takes the emulators' in hle (carts.c).
-	bool hardwarePi, quickSi;
+	// The SI takes the emulators' timing in hle accuracy too (carts.c).
+	bool quickSi;
 	// The cartridge's SRAM or FlashRAM (carts.c), whichever the game turns out to use. The flash's
 	// mode (FLASH_*), status, and the page buffer it programs from.
 	enum { SAVE_UNKNOWN, SAVE_SRAM, SAVE_FLASH } saveKind;
@@ -431,7 +431,7 @@ struct N64 {
 	// N64_ACCURACY: lle (the default) is the hardware, cycle for cycle. mle, the middle ground, also
 	// runs hacks made on emulators: RDRAM starts zeroed, misaligned CPU accesses align down instead of
 	// raising address errors, unmapped null-pointer accesses read zero, PI DMA copies between the
-	// exact addresses and takes a quarter cycle a byte, and a blanked VI window still shows the
+	// exact addresses, and a blanked VI window still shows the
 	// picture. hle puts speed first: high-level graphics (hle.c) for the microcodes it knows, which
 	// also reads display lists hacks left at addresses the RSP's DMA can't (SP DMA is 8-byte aligned
 	// in every mode). compat is true for mle only; emulatorLike for mle and hle.
@@ -994,7 +994,6 @@ bool n64StateLoad(struct N64*, const void* data, size_t size, bool quick);
 
 // carts.c
 bool cartEeprom16k(const uint8_t* rom);
-bool cartHardwarePi(const uint8_t* rom);
 bool cartQuickSi(const uint8_t* rom);
 bool cartGfxRsp(const uint8_t* rom);
 
