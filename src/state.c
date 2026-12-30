@@ -28,14 +28,17 @@ struct StateHeader {
 };
 
 // The parts of struct N64 left out, the running machine's kept: compiled code's tables, the HLE check's
-// counts (N64HLECHECK) and the RDP's test mode.
+// counts (N64HLECHECK), and the RDP's test mode and all after it.
 #define PART(first, last) { offsetof(struct N64, first), offsetof(struct N64, last) + sizeof(((struct N64*) 0)->last) }
 static const struct {
 	size_t from, to;
 } notSaved[] = { PART(checkCounts, checkLen), PART(blockPage, blockPage), PART(codeWords, codeWords),
 	             PART(jitTable, jitTable), PART(vpageFilled, vpageFilled), PART(rspTable, rspVariants),
-	             PART(spans, spans) };
+	             { offsetof(struct N64, spans), sizeof(struct N64) } };
 #define PARTS (sizeof(notSaved) / sizeof(*notSaved))
+
+// The sizes since 1.10's states: with other ones every state saved before is refused.
+_Static_assert(sizeof(void*) != 8 || (offsetof(struct N64, spans) == 1174816 && RDP_SAVED == 5216), "save states from earlier versions no longer load");
 
 static size_t machineSize(void) {
 	size_t size = sizeof(struct N64);
@@ -131,7 +134,6 @@ static void blankRunning(uint8_t* machine) {
 	BLANK(useRspJit), BLANK(rspArena), BLANK(rspUsed), BLANK(rspEnter), BLANK(rspLeave), BLANK(rspCodeGen);
 	BLANK(rdpTap), BLANK(rdpThreads), BLANK(rdpGpu), BLANK(rdpGl), BLANK(glr), BLANK(glrScale);
 	BLANK(rspThread), BLANK(rspWindow), BLANK(viGpu), BLANK(viFilters), BLANK(glrHost), BLANK(gpuDevice), BLANK(gpuDeviceFailed);
-	BLANK(gpuLosses), BLANK(gpuGone);
 	BLANK(viProgram), BLANK(viNoBuffer), BLANK(picture), BLANK(pictureWidth), BLANK(pictureHeight), BLANK(pictureCapacityWidth);
 	BLANK(pictureCapacityHeight), BLANK(pictureReadback), BLANK(pictureReadbackSize), BLANK(skip.on), BLANK(skip.automatic);
 	BLANK(lastPicture), BLANK(viKept), BLANK(viPool), BLANK(lastWidth), BLANK(lastHeight), BLANK(settings);
@@ -294,6 +296,22 @@ bool n64StateSave(struct N64* n, void* data, size_t size, bool quick) {
 	return true;
 }
 
+// Builds between 1.11 and 1.12 saved eight bytes more in front of viProgram, and eight at the machine's end.
+// Their state without them, to be freed, or NULL.
+enum { EXTRA = 8 };
+static uint8_t* withoutExtra(const uint8_t* data, size_t size, struct StateHeader h) {
+	size_t const at = sizeof(h) + inMachine(offsetof(struct N64, viProgram)), end = sizeof(h) + machineSize();
+	uint8_t* const state = size > end + 2 * EXTRA ? malloc(size - 2 * EXTRA) : NULL;
+	if (state) {
+		h.machine -= EXTRA;
+		memcpy(state, data, at);
+		memcpy(state, &h, sizeof(h));
+		memcpy(state + at, data + at + EXTRA, end - at);
+		memcpy(state + end, data + end + 2 * EXTRA, size - 2 * EXTRA - end);
+	}
+	return state;
+}
+
 bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 	struct StateHeader h, want;
 	if (size < sizeof(h)) {
@@ -305,6 +323,12 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 		return false;
 	}
 	header(&want, h.has, h.ram);
+	if (h.machine == want.machine + EXTRA) {
+		uint8_t* const state = withoutExtra(data, size, h);
+		bool const loaded = state && n64StateLoad(n, state, size - 2 * EXTRA, quick);
+		free(state);
+		return loaded;
+	}
 	if (memcmp(&h, &want, sizeof(h)) || size < stateSizeWith(h.ram)) {
 		return false;
 	}
@@ -380,7 +404,6 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 	// Keep the host, the device the GPU RDP and VI draw on, and the VI's objects on it. The GPU RDP
 	// starts again on that device (rdpStateLoad).
 	n->glrHost = was->glrHost, n->gpuDevice = was->gpuDevice, n->gpuDeviceFailed = was->gpuDeviceFailed;
-	n->gpuLosses = was->gpuLosses, n->gpuGone = was->gpuGone;
 	n->viProgram = was->viProgram, n->viNoBuffer = was->viNoBuffer, n->picture = was->picture;
 	n->pictureWidth = was->pictureWidth, n->pictureHeight = was->pictureHeight;
 	n->pictureCapacityWidth = was->pictureCapacityWidth, n->pictureCapacityHeight = was->pictureCapacityHeight;

@@ -501,9 +501,6 @@ struct N64 {
 	// pictureWidth by pictureHeight of it used from the top left, plus its readback.
 	GfxDevice* gpuDevice;
 	bool gpuDeviceFailed;
-	// The times the GPU was lost under this machine, and whether it draws without one since (n64GpuLost).
-	int gpuLosses;
-	bool gpuGone;
 	GfxProgram* viProgram;
 	GfxBuffer* viNoBuffer;
 	GfxTexture* picture;
@@ -589,9 +586,11 @@ struct N64 {
 		} load[512];
 	} idle;
 
-	// The RDP's test mode and span buffer (rdp.c). Last, and not in save states: only test programs
-	// use it, and states keep their size.
+	// From here on not in save states, which keep their size (state.c): new fields that a state doesn't
+	// need go here. The RDP's test mode and span buffer (rdp.c), which only test programs use.
 	struct SpanBuffer spans;
+	// The times the GPU was lost under this machine, and whether it draws without one since (n64GpuLost).
+	int gpuLosses, gpuGone;
 };
 
 // n64.c
