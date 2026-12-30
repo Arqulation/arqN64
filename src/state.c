@@ -116,8 +116,9 @@ static bool machineFits(const uint8_t* machine, uint32_t ram) {
 // code's bookkeeping and the host's FPU mode differ from one machine (and CPU) to the next. compat
 // and fast stay: a load reads them. pollTried (a64's compiled poll loops) needs nothing back: a
 // block entered sets it anew; nor do jitLimit and jitFire (cpuJitReady sets them before compiled code
-// runs) and cachedAccess (each translation sets it), so the recompilers and the interpreter save the
-// same.
+// runs), cachedAccess (each translation sets it), and curPc and inDelay (set before anything that can
+// raise an exception; blocks set them only there, and which instructions those are depends on what is
+// compiled and mapped so far), so the recompilers and the interpreter save the same.
 static void blankRunning(uint8_t* machine) {
 	BLANK(rdram), BLANK(hidden), BLANK(rom), BLANK(romSize), BLANK(cheat.flash);
 	BLANK(rdp), BLANK(hle), BLANK(hleAudio), BLANK(isViewer);
@@ -140,7 +141,7 @@ static void blankRunning(uint8_t* machine) {
 	}
 	BLANK(unimplemented), BLANK(stats), BLANK(dd.ipl), BLANK(dd.disk), BLANK(dd.diskSize), BLANK(idle.enabled);
 	BLANK(catchingUp), BLANK(saveDirty), BLANK(cpu.mxcsr), BLANK(cpu.pollTried);
-	BLANK(jitLimit), BLANK(jitFire), BLANK(cpu.cachedAccess);
+	BLANK(jitLimit), BLANK(jitFire), BLANK(cpu.cachedAccess), BLANK(cpu.curPc), BLANK(cpu.inDelay);
 }
 
 // Copies size bytes from from (or zeros) to *at and moves on.
