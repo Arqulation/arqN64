@@ -2180,3 +2180,5 @@ void cpuRun(struct N64* n) {
 		n->cpu.stall = 0;
 	} while (n->slice && n->cycles < n->eventAt);
 }
+
+#include "cpu_plain.inc"
