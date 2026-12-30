@@ -117,7 +117,7 @@ static bool machineFits(const uint8_t* machine, uint32_t ram) {
 // What a load takes from the running machine (n64StateLoad) saved as zeros, so two machines in the
 // same state save the same bytes: netplay compares states by their checksums, and pointers, compiled
 // code's bookkeeping and the host's FPU mode differ from one machine (and CPU) to the next. compat
-// and fast stay: a load reads them. pollTried (a64's compiled poll loops) needs nothing back: a
+// and fast stay, and pageFlags' marks of what the RSP has read: a load reads them. pollTried (a64's compiled poll loops) needs nothing back: a
 // block entered sets it anew; nor do jitLimit and jitFire (cpuJitReady sets them before compiled code
 // runs), cachedAccess (each translation sets it), and curPc and inDelay (set before anything that can
 // raise an exception; blocks set them only there, and which instructions those are depends on what is
@@ -127,7 +127,11 @@ static void blankRunning(uint8_t* machine) {
 	BLANK(rdp), BLANK(hle), BLANK(hleAudio), BLANK(isViewer);
 	BLANK(hleCheck), BLANK(gfxRsp), BLANK(hleShortTasks), BLANK(fle), BLANK(slice), BLANK(accuracy), BLANK(opCycles);
 	BLANK(emulatorLike), BLANK(rspPlainTiming), BLANK(ocWantNum), BLANK(ocWantDen);
-	BLANK(pageFlags), BLANK(rdpPending), BLANK(dirtyPages);
+	BLANK(rdpPending), BLANK(dirtyPages);
+	uint8_t* const flags = machine + inMachine(offsetof(struct N64, pageFlags));
+	for (uint32_t p = 0; p <= (RDRAM_SIZE >> 12); ++p) {
+		flags[p] = p < (RDRAM_SIZE >> 12) ? flags[p] & PAGE_RSP_READS : 0;
+	}
 	BLANK(blockGen), BLANK(codeGen), BLANK(useBlocks), BLANK(useJit);
 	BLANK(jitArena), BLANK(jitUsed), BLANK(jitEnter), BLANK(jitLeave), BLANK(jitRedispatch);
 	BLANK(links), BLANK(linkCount), BLANK(linkCap), BLANK(linkGen), BLANK(vpages), BLANK(vpageFillCount);
@@ -383,9 +387,10 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 	bool const sameTiming = n->fast == was->fast;
 	n->opCycles = sameTiming ? was->opCycles : n->fast ? 2 : 1;
 	n->ocWantNum = was->ocWantNum, n->ocWantDen = was->ocWantDen;
-	// The GL renderer kept, its pages stay flagged for giving back what it drew.
+	// The GL renderer kept, its pages stay flagged for giving back what it drew. The pages the RSP's task has
+	// read are the state's: a store to one waits for the RSP, which would be elsewhere without.
 	for (uint32_t p = 0; p < (RDRAM_SIZE >> 12); ++p) {
-		n->pageFlags[p] = was->pageFlags[p] & (keepGl ? 0xFF : PAGE_CODE);
+		n->pageFlags[p] = (was->pageFlags[p] & (keepGl ? 0xFF & ~PAGE_RSP_READS : PAGE_CODE)) | (n->pageFlags[p] & PAGE_RSP_READS);
 	}
 	// Pending work is this machine's renderers', never the state's (another machine's, with netplay).
 	n->rdpPending = keepGl && was->rdpPending;
