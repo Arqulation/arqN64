@@ -156,6 +156,9 @@ struct GlrOwned {
 	uint8_t flags[RDRAM_SIZE >> 12];
 	bool pending;
 };
+// A quick state was saved; and one loaded, its RDRAM in place.
+void glrQuickSaved(struct N64*);
+void glrQuickLoaded(struct N64*);
 void glrOwned(struct N64*, struct GlrOwned*);
 void glrOwn(struct N64*, const struct GlrOwned*);
 // The same over loading one: those whose pixels it holds just as RDRAM does (hidden: its bits packed, 4 to a

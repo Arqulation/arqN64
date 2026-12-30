@@ -191,6 +191,14 @@ struct Glr {
 	// The target giving rows back for a read while it keeps them (glrTouched): its own write to
 	// RDRAM leaves it as it is.
 	struct Target* own;
+	// The last quick state (glrQuickSaved): the machine's time then, the RDRAM only the GPU had the pixels
+	// of, and those it has given back since, each an address, a length and the bytes.
+	bool quickSaved;
+	uint64_t quickClock;
+	int quickCount;
+	struct { uint32_t from, to; } quick[TARGETS * 2];
+	uint8_t* given;
+	size_t givenSize, givenRoom;
 	// Drawing a triangle into the depth image (depthTriangle).
 	bool depthImage;
 	// The depth image at zAddr, as last drawn (zWidth pixels a row, zRows rows; zBytes the most it has
@@ -579,6 +587,66 @@ static struct Program* program(struct Glr* g, struct ProgramKey key) {
 static void writePixels(struct N64* n, struct Target* t, int from, int to);
 static void storePixels(struct N64* n, struct Target* t, int from, int to, const uint32_t* image);
 
+// A quick state leaves the pictures on the GPU, and its RDRAM is without them. Run-ahead then runs a field
+// and loads it again, and what the GPU gave to RDRAM in that field would be in neither. So it's kept from
+// the save on (only what the GPU had by then), and the load puts it back.
+enum { GIVEN_MOST = 1 << 23 };
+
+static void givenBack(struct N64* n, const struct Target* t, int from, int to) {
+	struct Glr* g = n->glr;
+	uint32_t const row = t->width * (t->size == 3 ? 4 : t->size == 1 ? 1 : 2), first = t->addr + (uint32_t) from * row, end = t->addr + (uint32_t) to * row;
+	for (int i = 0; g->quickSaved && i < g->quickCount; ++i) {
+		uint32_t const range[2] = { first > g->quick[i].from ? first : g->quick[i].from, end < g->quick[i].to ? end : g->quick[i].to };
+		if (range[1] <= range[0] || range[1] > n->ramSize) {
+			continue;
+		}
+		size_t const length = range[1] - range[0], size = g->givenSize + sizeof(range) + length;
+		if (size > g->givenRoom) {
+			uint8_t* const more = size <= GIVEN_MOST ? realloc(g->given, size * 2) : NULL;
+			if (!more) {
+				// No load came: the state wasn't run-ahead's.
+				g->quickSaved = false;
+				return;
+			}
+			g->given = more, g->givenRoom = size * 2;
+		}
+		memcpy(g->given + g->givenSize, n->rdram + range[0], length);
+		memcpy(g->given + g->givenSize + length, range, sizeof(range));
+		g->givenSize = size;
+	}
+}
+
+void glrQuickSaved(struct N64* n) {
+	struct Glr* g = n->glr;
+	g->quickSaved = true, g->quickClock = n->cycles, g->quickCount = 0, g->givenSize = 0;
+	for (int i = 0; i < TARGETS; ++i) {
+		const struct Target* t = &g->target[i];
+		uint32_t const row = t->width * (t->size == 3 ? 4 : t->size == 1 ? 1 : 2);
+		if (t->texture && t->dirtyTo > t->dirtyFrom) {
+			g->quick[g->quickCount].from = t->addr + (uint32_t) t->dirtyFrom * row;
+			g->quick[g->quickCount++].to = t->addr + (uint32_t) t->dirtyTo * row;
+		}
+		if (t->texture && t->packTo > t->packFrom) {
+			g->quick[g->quickCount].from = t->addr + (uint32_t) t->packFrom * row;
+			g->quick[g->quickCount++].to = t->addr + (uint32_t) t->packTo * row;
+		}
+	}
+}
+
+// The latest first, so that pixels given twice end as they were the first time, nearest to the save.
+void glrQuickLoaded(struct N64* n) {
+	struct Glr* g = n->glr;
+	if (!g->quickSaved || g->quickClock != n->cycles) {
+		return;
+	}
+	for (size_t at = g->givenSize; at;) {
+		uint32_t range[2];
+		memcpy(range, g->given + at - sizeof(range), sizeof(range));
+		at -= sizeof(range) + (range[1] - range[0]);
+		memcpy(n->rdram + range[0], g->given + at, range[1] - range[0]);
+	}
+}
+
 // The image's alpha with the coverage model. The coverage sits in the top 3 bits (where the RDP reads it
 // in a 32-bit pixel), and COVER_DRAWN (16) is set where the GPU drew the pixel, so it goes back to RDRAM
 // with that coverage. A pixel loaded from RDRAM has 0 there. Without the coverage model, alpha only marks
@@ -911,6 +979,7 @@ static void writePixels(struct N64* n, struct Target* t, int from, int to) {
 		// Copy them out in one pass first, because the mapping may be uncached.
 		memcpy(g->image, pixels, bytes4);
 		storePixels(n, t, from, to, g->image);
+		givenBack(n, t, from, to);
 	}
 }
 
@@ -2797,6 +2866,7 @@ void glrField(struct N64* n) {
 			// Copy them out in one pass first, because the mapping may be uncached.
 			memcpy(g->image, image, (size_t) (t->packTo - t->packFrom) * t->width * 4);
 			storePixels(n, t, t->packFrom, t->packTo, g->image);
+			givenBack(n, t, t->packFrom, t->packTo);
 		}
 		t->packFrom = t->packTo = 0;
 	}
@@ -3325,5 +3395,6 @@ void glrDestroy(struct Glr* g) {
 	free(g->batch);
 	free(g->image);
 	free(g->queue);
+	free(g->given);
 	free(g);
 }

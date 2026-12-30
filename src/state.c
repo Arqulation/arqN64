@@ -287,6 +287,9 @@ bool n64StateSave(struct N64* n, void* data, size_t size, bool quick) {
 		glrOwn(n, owned);
 		free(owned);
 	}
+	if (keepGl) {
+		glrQuickSaved(n);
+	}
 	return true;
 }
 
@@ -436,6 +439,9 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 	if (owned) {
 		glrOwnLoaded(n, owned);
 		free(owned);
+	}
+	if (keepGl) {
+		glrQuickLoaded(n);
 	}
 	at += RDP_SAVED;
 	if ((h.has & HAS_HLE) && (n->hle || (n->hle = calloc(1, hleSize())))) {
