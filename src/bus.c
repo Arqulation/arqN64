@@ -910,11 +910,12 @@ void busWrite32(struct N64* n, uint32_t addr, uint32_t v) {
 	case 0x046:
 		switch (addr & 0x3F) {
 		case 0x00:
-			// Bit 0 of both addresses isn't there (Lemmy's PI DMA test, hardware), except with mle.
+			// Bit 0 of both addresses isn't there (Lemmy's PI DMA test, hardware), except with mle, and with
+			// hle the cartridge's: hacks made on emulators load data from odd addresses.
 			n->pi.dramAddr = v & (n->compat ? 0xFFFFFF : 0xFFFFFE);
 			break;
 		case 0x04:
-			n->pi.cartAddr = n->compat ? v : v & ~1u;
+			n->pi.cartAddr = n->emulatorLike ? v : v & ~1u;
 			break;
 		case 0x08:
 			piDma(n, (v & 0xFFFFFF) + 1, false);
