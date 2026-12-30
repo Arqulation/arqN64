@@ -275,7 +275,7 @@ enum { CPU_BLOCK_MAX = 64 };
 struct Block {
 	void* code;
 	// The virtual address the code was compiled for (TLB-mapped code can move).
-	uint32_t vaddr;
+	uint32_t vaddr, paddr;
 	uint32_t count;
 	uint32_t ops[CPU_BLOCK_MAX + 1];
 	// For cpuPlainRun: the most cycles it takes (0 when it can't run there), the mark it leaves and
@@ -706,6 +706,8 @@ void cpuCheckInterrupts(struct N64*);
 uint32_t cpuCount(struct N64*);
 void cpuPlainPrepare(const struct N64*, struct Block*);
 bool cpuPlainRun(struct N64*, const struct Block*);
+bool cpuPlainRunCaches(struct N64*, const struct Block*);
+bool cpuPlainLines(const struct N64*, const struct Block*);
 void cpuRun(struct N64*);
 bool cpuPeekAddress(struct N64*, uint64_t vaddr, uint32_t* paddr);
 bool cpuCodeAddress(struct N64*, uint64_t vaddr, uint32_t* paddr);

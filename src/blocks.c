@@ -259,6 +259,7 @@ static struct Block* compile(struct N64* n, uint32_t vaddr, uint32_t paddr) {
 	}
 	b->count = count;
 	b->vaddr = vaddr;
+	b->paddr = paddr;
 	b->code = NULL;
 	size_t before = n->jitUsed;
 	// Code the I-cache holds otherwise than memory is run by the interpreter, from the I-cache.
@@ -617,8 +618,8 @@ void blocksRun(struct N64* n) {
 		if (!n->useJit && (je->code != b || je->gen != jitTag(n, v)) && jitTag(n, v) < RDRAM_SIZE) {
 			*je = (struct JitEntry) { v, jitTag(n, v), b };
 		}
-		if (n->fast && b->cycles && c->nextPc == c->pc + 4 && !c->stall && cpuJitReady(n) && n->cycles + b->cycles < n->jitLimit) {
-			cpuPlainRun(n, b);
+		if (b->cycles && c->nextPc == c->pc + 4 && !c->stall && (n->fast || cpuPlainLines(n, b)) && cpuJitReady(n) && n->cycles + b->cycles < n->jitLimit) {
+			n->fast ? cpuPlainRun(n, b) : cpuPlainRunCaches(n, b);
 			continue;
 		}
 		uint64_t pc = c->pc;
