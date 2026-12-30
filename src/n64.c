@@ -244,7 +244,8 @@ static void start(struct N64* n) {
 	n->useJit = n->slice && jit && jit[0] == '1';
 	n->useRspJit = rspJit && rspJit[0] == '1';
 #endif
-	n->useBlocks = n->useJit || (n->slice && blocks && blocks[0] == '1');
+	// Without the recompiler, Fast and Turbo run blocks by the interpreter's faster loop (cpuPlainRun).
+	n->useBlocks = n->useJit || (n->slice && (blocks ? blocks[0] == '1' : n->accuracy == ACCURACY_HLE));
 	glesCacheDir(setting(n, "N64_SHADER_CACHE"));
 	const char* skip = setting(n, "N64_FRAMESKIP");
 	n->skip.on = skip && (skip[0] == '1' || skip[0] == '2');

@@ -278,6 +278,12 @@ static struct Block* compile(struct N64* n, uint32_t vaddr, uint32_t paddr) {
 		// Code too long for one block is compiled as a shorter block; when even a short one doesn't
 		// fit, the code arena is full: start it again, and run this instruction on its own.
 		while (!(b->code = jitCompile(n, b->ops, count, vaddr, paddr))) {
+			if (!n->jitArena) {
+				// The system gives no memory for code, and never will: blocks without it from here on.
+				n->useJit = false;
+				free(b);
+				return compile(n, vaddr, paddr);
+			}
 			if (count <= 8) {
 				free(b);
 				blocksFree(n);
