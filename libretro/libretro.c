@@ -677,6 +677,11 @@ static uint8_t* readFile(const char* path, size_t* size) {
 }
 
 // A machine running the game loaded, from power-on.
+// Each controller's options. optionValue keeps the names it's given and tells them apart by where they are, so
+// they aren't put together in a buffer.
+static const char* const pakKeys[4] = { "arq_n64_pak1", "arq_n64_pak2", "arq_n64_pak3", "arq_n64_pak4" };
+static const char* const cardKeys[4] = { "arq_n64_pak1_card", "arq_n64_pak2_card", "arq_n64_pak3_card", "arq_n64_pak4_card" };
+
 // The Game Boy cartridges in Transfer Paks: the first .gb or .gbc in system/arqN64/TransferPak<port>,
 // and its save RAM as the .sav of the same name there.
 static char gbSavePath[4][4096];
@@ -687,10 +692,9 @@ static void transferPaksLoad(struct N64* n) {
 		return;
 	}
 	for (int port = 0; port < 4; ++port) {
-		char key[16], dir[4096];
-		snprintf(key, sizeof(key), "arq_n64_pak%d", port + 1);
+		char dir[4096];
 		gbSavePath[port][0] = 0;
-		if (!optionIs(environment, key, "transfer")) {
+		if (!optionIs(environment, pakKeys[port], "transfer")) {
 			continue;
 		}
 		snprintf(dir, sizeof(dir), "%s/arqN64/TransferPak%d", system, port + 1);
@@ -893,6 +897,7 @@ static void hwReset(void) {
 	glReady(hwProc);
 	// Start compiling the renderer's programs while the game boots, not at its first picture.
 	if (machine && hwReady) {
+		n64GpuBack(machine);
 		rdpStartRenderers(machine);
 	}
 }
@@ -929,6 +934,7 @@ static void vulkanReset(void) {
 	}
 	hwReady = true;
 	if (machine) {
+		n64GpuBack(machine);
 		rdpStartRenderers(machine);
 	}
 }
@@ -1736,8 +1742,7 @@ static void readPorts(void) {
 		unsigned const from = !dual ? port : port < 2 ? 0 : port - 1;
 		unsigned const device = devices[from] & RETRO_DEVICE_MASK;
 		machine->plugged[port] = device == RETRO_DEVICE_MOUSE ? PLUG_MOUSE : device == RETRO_DEVICE_NONE ? PLUG_NONE : PLUG_CONTROLLER;
-		char key[16];
-		snprintf(key, sizeof(key), "arq_n64_pak%u", port + 1);
+		const char* const key = pakKeys[port];
 		machine->pak[port] = optionIs(environment, key, "rumble") ? PAK_RUMBLE : optionIs(environment, key, "transfer") ? PAK_TRANSFER :
 		                     optionIs(environment, key, "none") ? PAK_NONE : PAK_MEMORY;
 		int const hand = !dual || port > 1 ? HAND_BOTH : port ? HAND_RIGHT : HAND_LEFT;
@@ -1827,9 +1832,7 @@ static bool pakManagerAsked;
 static bool pakManager(bool shared) {
 	int cards[4];
 	for (int port = 0; port < 4; ++port) {
-		char key[24];
-		snprintf(key, sizeof(key), "arq_n64_pak%d_card", port + 1);
-		const char* value = optionValue(environment, key);
+		const char* value = optionValue(environment, cardKeys[port]);
 		cards[port] = value && value[0] >= '1' && value[0] <= '8' ? value[0] - '0' : 0;
 	}
 	paksPlug(machine, cards);
@@ -2049,6 +2052,13 @@ void retro_run(void) {
 	                     (!optionIs(environment, "arq_n64_vi_filters", "off") && machine->accuracy != ACCURACY_HLE && !machine->rdpGl);
 	cheatsApply(machine, &cheats);
 	n64RunField(machine);
+	// A lost GPU: the game goes on, on a context of the core's own made again, or without the GPU where it's the
+	// frontend's.
+	if (n64GpuLost(machine, !shared)) {
+		notify(!machine->gpuGone ? "The graphics driver stopped working: the renderer was started again"
+		       : own             ? "The graphics driver stopped working: drawing on the CPU from here"
+		                         : "The graphics driver stopped working: drawing on the CPU. If the picture stays frozen, restart the frontend");
+	}
 	int width = 0, height = 0;
 	// The GPU RDP's picture goes from the VI's texture to the frontend's framebuffer without passing through
 	// the CPU. So does the GL renderer's.
@@ -2143,7 +2153,11 @@ bool retro_unserialize(const void* data, size_t size) {
 	if (own) {
 		glesResume();
 	}
-	bool loaded = n64StateLoad(machine, data, size, quickState());
+	bool const quick = quickState();
+	bool loaded = n64StateLoad(machine, data, size, quick);
+	if (loaded && !quick) {
+		paksLoaded(machine);
+	}
 	if (own) {
 		glesYield();
 	}

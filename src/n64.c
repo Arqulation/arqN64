@@ -146,6 +146,31 @@ static const char* setting(struct N64* n, const char* name) {
 	return n->settings ? n->settings(name) : getenv(name);
 }
 
+// Which renderers draw, by the settings, and by whether there's still a GPU (n64GpuLost).
+static void renderersFromSettings(struct N64* n) {
+	const char* rdpThreads = setting(n, "N64_RDP_THREADS");
+	n->rdpThreads = rdpThreads ? atoi(rdpThreads) : 0;
+	const char* rdpGpu = setting(n, "N64_RDP_GPU");
+	// "vk" runs it on a Vulkan device where the host makes one of its own.
+	n->rdpGpu = rdpGpu && (rdpGpu[0] == '1' || rdpGpu[0] == 'v');
+	if (n->rdpGpu && !n->rdpThreads) {
+		n->rdpThreads = 1;
+	}
+	const char* rdpGl = setting(n, "N64_RDP_GL");
+	// "vk" puts the GPU renderer on a Vulkan device where its host makes one of its own.
+	n->rdpGl = rdpGl && (rdpGl[0] == '1' || rdpGl[0] == 'v');
+	n->rdpVulkan = rdpGl && rdpGl[0] == 'v';
+	if (n->rdpGl) {
+		n->rdpThreads = 0;
+		n->rdpGpu = false;
+	}
+	const char* viGpu = setting(n, "N64_VI_GPU");
+	n->viGpu = viGpu && (viGpu[0] == '1' || viGpu[0] == 'v');
+	if (n->gpuGone) {
+		n->rdpGl = n->rdpGpu = n->viGpu = false;
+	}
+}
+
 // From power-on: the PIF's boot from the cartridge, or from the 64DD's IPL without one.
 static void start(struct N64* n) {
 	const char* accuracy = setting(n, "N64_ACCURACY");
@@ -240,28 +265,11 @@ static void start(struct N64* n) {
 #endif
 #endif
 	n->useBlocks = n->useJit || (n->slice && blocks && blocks[0] == '1');
-	const char* rdpThreads = setting(n, "N64_RDP_THREADS");
-	n->rdpThreads = rdpThreads ? atoi(rdpThreads) : 0;
 	glesCacheDir(setting(n, "N64_SHADER_CACHE"));
-	const char* rdpGpu = setting(n, "N64_RDP_GPU");
-	// "vk" runs it on a Vulkan device where the host makes one of its own.
-	n->rdpGpu = rdpGpu && (rdpGpu[0] == '1' || rdpGpu[0] == 'v');
-	if (n->rdpGpu && !n->rdpThreads) {
-		n->rdpThreads = 1;
-	}
 	const char* skip = setting(n, "N64_FRAMESKIP");
 	n->skip.on = skip && (skip[0] == '1' || skip[0] == '2');
 	n->skip.automatic = skip && skip[0] == '2';
-	const char* rdpGl = setting(n, "N64_RDP_GL");
-	// "vk" puts the GPU renderer on a Vulkan device where its host makes one of its own.
-	n->rdpGl = rdpGl && (rdpGl[0] == '1' || rdpGl[0] == 'v');
-	n->rdpVulkan = rdpGl && rdpGl[0] == 'v';
-	if (n->rdpGl) {
-		n->rdpThreads = 0;
-		n->rdpGpu = false;
-	}
-	const char* viGpu = setting(n, "N64_VI_GPU");
-	n->viGpu = viGpu && (viGpu[0] == '1' || viGpu[0] == 'v');
+	renderersFromSettings(n);
 	const char* filters = setting(n, "N64_VI_FILTERS");
 	n->viFilters = filters ? filters[0] == '1' : n->accuracy != ACCURACY_HLE && !n->rdpGl;
 	rspJitFree(n);
@@ -744,6 +752,29 @@ void n64GpuRelease(struct N64* n) {
 		n->glrHost.drop(n->glrHost.user, n->gpuDevice);
 	}
 	n->gpuDevice = NULL, n->gpuDeviceFailed = false;
+}
+
+bool n64GpuLost(struct N64* n, bool again) {
+	if (!glrLost(n->glr) && !(n->gpuDevice && gfxLost(n->gpuDevice))) {
+		return false;
+	}
+	// Nothing comes back from a lost GPU, but RDRAM's pages are no longer its own after these.
+	if (n->glr) {
+		glrSync(n);
+		glrDestroy(n->glr);
+		n->glr = NULL;
+	}
+	n64GpuRelease(n);
+	n->gpuGone = ++n->gpuLosses > 1 || !again;
+	renderersFromSettings(n);
+	return true;
+}
+
+void n64GpuBack(struct N64* n) {
+	if (n->gpuGone && n->gpuLosses < 2) {
+		n->gpuGone = false;
+		renderersFromSettings(n);
+	}
 }
 
 // Makes sure the VI's program exists on the device and its picture texture is at least width by

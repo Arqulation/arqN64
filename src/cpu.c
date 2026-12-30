@@ -1210,6 +1210,13 @@ static bool store(struct N64* n, uint64_t vaddr, int size, uint64_t v) {
 		if (p < 0x04000000 && busRepeatWrite(n, p, size, v)) {
 			return true;
 		}
+	} else if (p < n->ramSize) {
+		// Without a data cache to hold it, a cached store writes RDRAM's bytes and leaves their 9th bits as
+		// they were, as compiled code's own stores do: which of the two a store takes depends on its page.
+		uint8_t bytes[8];
+		putBE(bytes, size, v);
+		busWriteLine(n, p, bytes, size);
+		return true;
 	}
 	switch (size) {
 	case 1:
