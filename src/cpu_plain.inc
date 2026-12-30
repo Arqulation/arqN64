@@ -275,7 +275,12 @@ void cpuPlainRun(struct N64* n, const uint32_t* ops, const uint8_t* kinds, const
 			c->cachedAccess = true;
 			c->loadMark = marked && i ? cpuLoadMark(ops[i - 1]) : marked ? c->loadMark : 0;
 			uint64_t const status = c->cop0[CP0_STATUS], went = c->pc;
+			struct FreeAccess access;
+			bool const maybeFree = freeBefore(n, op, &access);
 			execute(n, op);
+			if (maybeFree && freeAfter(n, op, &access)) {
+				c->stall = marked;
+			}
 			r[0] = 0;
 			cycles = n->cycles + each + c->stall;
 			c->stall = 0;

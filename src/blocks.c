@@ -309,6 +309,8 @@ static void jitRun(struct N64* n, void* code) {
 		jitUnlink(n);
 	}
 	if (cpuJitReady(n)) {
+		// FLE counts no load cycles, and its code leaves no marks for them.
+		n->cpu.loadMark = n->fast && n->fle ? 0 : n->cpu.loadMark;
 		n->jitEnter(n, code);
 	} else {
 		cpuStep(n);
