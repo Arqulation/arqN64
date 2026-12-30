@@ -1563,12 +1563,11 @@ static void stick(int ix, int iy, bool gate, int* x, int* y) {
 	*x = (int) lround(dx * r * edge), *y = (int) lround(dy * r * edge);
 }
 
-// Run-ahead and rollback states, taken many times a second, leave the GL renderer's pictures on the
-// GPU.
+// Run-ahead's states, taken every field, leave the GL renderer's pictures on the GPU. Netplay's don't: it goes
+// back several fields, where the GPU has drawn over them since, and compares its two sides' RDRAM.
 static bool quickState(void) {
 	int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
-	return environment(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) &&
-	       (context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE || context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
+	return environment(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) && context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE;
 }
 
 // Netplay's states: another machine's too, which may have the Expansion Pak where this one doesn't.
@@ -2182,7 +2181,7 @@ bool retro_unserialize(const void* data, size_t size) {
 		netplay = NETPLAY_FIELDS;
 	}
 	bool loaded = n64StateLoad(machine, data, size, quick);
-	if (loaded && !quick) {
+	if (loaded && !quick && !netplayState()) {
 		paksLoaded(machine);
 	}
 	// Start's count goes back with the machine, so the fields run ahead don't count twice.
