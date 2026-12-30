@@ -392,7 +392,11 @@ static uint64_t piDmaCycles(struct N64* n, uint32_t cart, uint32_t len) {
 
 static void piDma(struct N64* n, uint32_t len, bool toRdram) {
 	uint32_t const cart = n->pi.cartAddr;
-	if (toRdram) {
+	// Hacks made on emulators ask for copies of no bytes, which the register makes 16 MiB: over all of RDRAM
+	// on a console. Those emulators end one that doesn't fit at once, copying nothing.
+	if (toRdram && len > RDRAM_SIZE && n->emulatorLike) {
+		len = 0;
+	} else if (toRdram) {
 		piDmaToRdram(n, len);
 	} else {
 		uint32_t dram = n->pi.dramAddr & 0xFFFFFE, cart = n->pi.cartAddr & ~1u;
