@@ -56,6 +56,8 @@ struct Target {
 	// Rows loaded from RDRAM since the GPU last gave its pixels back.
 	int loadedRows;
 	int dirtyFrom, dirtyTo;
+	// A save state gave those rows to RDRAM, and nothing has drawn here since (glrOwn).
+	bool given;
 	uint64_t used;
 	// Rows whose pages are flagged for rdpWait since the last sync.
 	int marked;
@@ -858,6 +860,7 @@ static bool relayout(struct N64* n, struct Glr* g, struct Target* o, struct Targ
 		markPages(n, t->addr, (uint32_t) t->dirtyTo * t->width * 2, true);
 		t->marked = t->dirtyTo;
 	}
+	t->given = false;
 	o->dirtyFrom = o->dirtyTo = 0;
 	o->loadedRows = 0;
 	o->marked = 0;
@@ -1603,6 +1606,7 @@ static bool drawRows(struct N64* n, struct Glr* g, struct RDP* r, int rows, int 
 		return true;
 	}
 	struct Target* t = g->state.target;
+	t->given = false;
 	y0 = y0 < 0 ? 0 : y0;
 	y1 = y1 > rows ? rows : y1;
 	if (t->dirtyTo <= t->dirtyFrom) {
@@ -2867,6 +2871,7 @@ void glrField(struct N64* n) {
 			memcpy(g->image, image, (size_t) (t->packTo - t->packFrom) * t->width * 4);
 			storePixels(n, t, t->packFrom, t->packTo, g->image);
 			givenBack(n, t, t->packFrom, t->packTo);
+			t->given = false;
 		}
 		t->packFrom = t->packTo = 0;
 	}
@@ -3271,10 +3276,13 @@ bool glrPrecompile(struct N64* n, double ms, int* done, int* total) {
 }
 
 // A save state loaded under the renderer: the RDP's generations start over, so nothing cached by
-// them holds.
+// them holds. The GPU's depth stays, as the pictures do: a picture drawn over several fields goes on with it,
+// and RDRAM doesn't have it.
 void glrStateLoaded(struct Glr* g) {
 	memset(g->tileTexture, 0, sizeof(g->tileTexture));
-	g->zWidth = 0, g->zPending = false;
+	for (int i = 0; i < TARGETS; ++i) {
+		g->target[i].given = false;
+	}
 	g->queueRead = g->queueWrite;
 	g->fastValid = false;
 }
@@ -3284,6 +3292,7 @@ void glrStateLoaded(struct Glr* g) {
 // RDRAM again. The programs stay, so nothing compiles again.
 void glrStateReplaced(struct Glr* g) {
 	glrStateLoaded(g);
+	g->zWidth = 0, g->zPending = false;
 	g->batchCount = 0;
 	g->stateSet = false;
 	for (int i = 0; i < TARGETS; ++i) {
@@ -3296,11 +3305,15 @@ void glrStateReplaced(struct Glr* g) {
 
 // A save state holds what the GPU drew, but the machine that made it goes on as if it hadn't been saved:
 // rewind takes one each frame, and pictures given to RDRAM for good would show at its size, not the scale.
+// Those RDRAM has from the last one aren't given again.
 void glrOwned(struct N64* n, struct GlrOwned* o) {
 	for (int i = 0; i < TARGETS; ++i) {
-		const struct Target* t = &n->glr->target[i];
+		struct Target* t = &n->glr->target[i];
 		o->rows[i].from = t->dirtyFrom, o->rows[i].to = t->dirtyTo, o->rows[i].loaded = t->loadedRows;
 		o->rows[i].marked = t->marked, o->rows[i].packFrom = t->packFrom, o->rows[i].packTo = t->packTo;
+		if (t->given) {
+			t->dirtyFrom = t->dirtyTo = 0;
+		}
 	}
 	memcpy(o->flags, n->pageFlags, sizeof(o->flags));
 	o->pending = n->rdpPending;
@@ -3311,6 +3324,7 @@ void glrOwn(struct N64* n, const struct GlrOwned* o) {
 		struct Target* t = &n->glr->target[i];
 		t->dirtyFrom = o->rows[i].from, t->dirtyTo = o->rows[i].to, t->loadedRows = o->rows[i].loaded;
 		t->marked = o->rows[i].marked, t->packFrom = o->rows[i].packFrom, t->packTo = o->rows[i].packTo;
+		t->given = t->dirtyTo > t->dirtyFrom;
 	}
 	for (size_t p = 0; p < sizeof(o->flags); ++p) {
 		n->pageFlags[p] = (uint8_t) ((n->pageFlags[p] & ~PAGE_RDP) | (o->flags[p] & PAGE_RDP));
