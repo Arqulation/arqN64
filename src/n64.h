@@ -614,6 +614,8 @@ struct N64 {
 	struct SpanBuffer spans;
 	// The times the GPU was lost under this machine, and whether it draws without one since (n64GpuLost).
 	int gpuLosses, gpuGone;
+	// Frames the game has given the VI since its window was last not empty (viSetup).
+	uint32_t viBlankFrames;
 	// Counts the times the I-cache's lines may have come to hold something else than RDRAM with no fill and no
 	// write to RDRAM: a tag stored by hand, a state loaded. And every change of a line's tag.
 	uint32_t linesGen, tagsGen;

@@ -864,6 +864,10 @@ void busWrite32(struct N64* n, uint32_t addr, uint32_t v) {
 			return;
 		}
 		uint32_t* r = reg(n->vi.reg, addr, 0x40, 14);
+		// New frames given to a blanked window (an interlaced picture's two fields are a row apart).
+		if (r == &n->vi.reg[1] && (n->vi.reg[9] & 0x3FF) <= ((n->vi.reg[9] >> 16) & 0x3FF) && abs((int32_t) ((v & 0xFFFFFF) - (*r & 0xFFFFFF))) > 0x2000) {
+			++n->viBlankFrames;
+		}
 		if (r == &n->vi.reg[7]) {
 			uint32_t const bank = riBankTurns(n);
 			*r = v;
@@ -873,6 +877,7 @@ void busWrite32(struct N64* n, uint32_t addr, uint32_t v) {
 		}
 		if ((addr & 0xFF) == 0x24 && (v & 0x3FF) > ((v >> 16) & 0x3FF)) {
 			n->viWindowShown = true;
+			n->viBlankFrames = 0;
 		}
 		if ((addr & 0xFF) == 0x04 && n->skip.on && (v & 0xFFFFFF) != n->skip.shown[0]) {
 			memmove(n->skip.shown + 1, n->skip.shown, sizeof(n->skip.shown[0]) * 3);
