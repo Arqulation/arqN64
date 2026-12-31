@@ -210,7 +210,9 @@ bool n64StateSave(struct N64* n, void* data, size_t size, bool quick) {
 		return false;
 	}
 	if (n->rspThread) {
-		rspThreadHleJoin(n);
+		if (!quick || !rspThreadQuickSave(n)) {
+			rspThreadHleJoin(n);
+		}
 		rspThreadJoin(n);
 	}
 	// What the renderers and the GPU drew goes to RDRAM first.
@@ -463,6 +465,9 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 	// (nothing in a state from before this was saved: each microcode's first task runs beside the CPU
 	// again, as in a machine just started)
 	rspThreadStateLoad(n, machine + inMachine(offsetof(struct N64, stats)));
+	if (quick && n->rspThread) {
+		rspThreadQuickLoad(n);
+	}
 	fpuHostRound(&n->cpu, (int) (n->cpu.fcr31 & 3));
 	if (!sameTlb) {
 		cpuTlbChanged(n);

@@ -924,6 +924,9 @@ void rspThreadHleSpan(struct N64*, uint64_t span);
 void rspThreadHleJoin(struct N64*);
 // What the thread is at, waited for and thrown away: another state is about to take the machine.
 void rspThreadDrop(struct N64*);
+// The graphics task under way there, kept for a quick state and back.
+bool rspThreadQuickSave(struct N64*);
+void rspThreadQuickLoad(struct N64*);
 // What the thread keeps for a save state, RSP_THREAD_SAVED bytes, and back (zeros for nothing).
 enum { RSP_THREAD_SAVED = 80 };
 void rspThreadStateGet(const struct N64*, void* saved);

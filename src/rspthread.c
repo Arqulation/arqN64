@@ -53,6 +53,14 @@ struct RspThread {
 	size_t* flushes;
 	size_t flushCount, flushSpace, hleFlush, hleFed;
 	bool hleReady;
+	// A graphics task under way at the last quick state, for its load.
+	struct {
+		bool job;
+		uint64_t start, span;
+		uint64_t* words;
+		size_t* flushes;
+		size_t wordCount, wordSpace, flushCount, flushSpace, flush, fed;
+	} quick;
 };
 
 static void hleSlice(struct N64*, struct RspThread*);
@@ -144,6 +152,8 @@ void rspThreadStop(struct N64* n) {
 	pthread_cond_destroy(&t->done);
 	free(t->words);
 	free(t->flushes);
+	free(t->quick.words);
+	free(t->quick.flushes);
 	free(t);
 	n->rspThread = NULL;
 }
@@ -417,6 +427,62 @@ void rspThreadDrop(struct N64* n) {
 	t->interruptCount = 0;
 	t->wordCount = t->flushCount = 0;
 	glrQueueClear(n);
+}
+
+// Before a quick state (run-ahead's), which is loaded into this machine only: a graphics task under way stays as
+// it is, the commands the RDP hasn't had yet kept here. Ending it at the save, as other states need, would have
+// the machine draw them early, and go on otherwise than without the save. False when there's no memory for them.
+bool rspThreadQuickSave(struct N64* n) {
+	struct RspThread* t = n->rspThread;
+	t->quick.job = false;
+	if (!atomic_load(&t->hleJob) || !hleReady(n, t)) {
+		return true;
+	}
+	if (t->quick.wordSpace < t->wordCount) {
+		uint64_t* more = realloc(t->quick.words, t->wordSpace * sizeof(*more));
+		if (!more) {
+			return false;
+		}
+		t->quick.words = more, t->quick.wordSpace = t->wordSpace;
+	}
+	if (t->quick.flushSpace < t->flushCount) {
+		size_t* more = realloc(t->quick.flushes, t->flushSpace * sizeof(*more));
+		if (!more) {
+			return false;
+		}
+		t->quick.flushes = more, t->quick.flushSpace = t->flushSpace;
+	}
+	if (t->wordCount > t->hleFed) {
+		memcpy(t->quick.words + t->hleFed, t->words + t->hleFed, (t->wordCount - t->hleFed) * sizeof(*t->words));
+	}
+	if (t->flushCount) {
+		memcpy(t->quick.flushes, t->flushes, t->flushCount * sizeof(*t->flushes));
+	}
+	t->quick.start = t->hleStart, t->quick.span = t->hleSpan;
+	t->quick.wordCount = t->wordCount, t->quick.flushCount = t->flushCount;
+	t->quick.flush = t->hleFlush, t->quick.fed = t->hleFed;
+	t->quick.job = true;
+	return true;
+}
+
+// After rspThreadDrop and rspThreadStateLoad: the task goes on from there.
+void rspThreadQuickLoad(struct N64* n) {
+	struct RspThread* t = n->rspThread;
+	if (!t->quick.job) {
+		return;
+	}
+	// (the thread's own lists only grow, so these fit)
+	if (t->quick.wordCount > t->quick.fed) {
+		memcpy(t->words + t->quick.fed, t->quick.words + t->quick.fed, (t->quick.wordCount - t->quick.fed) * sizeof(*t->words));
+	}
+	if (t->quick.flushCount) {
+		memcpy(t->flushes, t->quick.flushes, t->quick.flushCount * sizeof(*t->flushes));
+	}
+	t->hleStart = t->quick.start, t->hleSpan = t->quick.span;
+	t->wordCount = t->quick.wordCount, t->flushCount = t->quick.flushCount;
+	t->hleFlush = t->quick.flush, t->hleFed = t->quick.fed;
+	t->hleReady = true;
+	atomic_store(&t->hleJob, true);
 }
 
 // Each slice, the commands of the task's time so far.
