@@ -2557,7 +2557,7 @@ static uint64_t commandClocks(const struct N64* n, struct RDP* r, const uint64_t
 	if (n->fle) {
 		return roughClocks(n, r, w, op);
 	}
-	double const cost = timingCost(n, r, w, op) + r->clockPart;
+	double const cost = timingCost(n, r, w, op) * (n->quickRdp ? 0.9 : 1) + r->clockPart;
 	uint64_t const clocks = cost > 0 ? (uint64_t) cost : 0;
 	r->clockPart = cost > 0 ? cost - (double) clocks : 0;
 	return clocks;

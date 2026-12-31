@@ -232,6 +232,7 @@ static void start(struct N64* n) {
 	}
 	n->eeprom16k = n->rom ? cartEeprom16k(n->rom) : false;
 	n->quickPi = n->rom && cartQuickPi(n->rom, n->romSize);
+	n->quickRdp = n->rom && cartQuickRdp(n->rom) && n->accuracy != ACCURACY_HLE;
 	n->quickSi = n->rom && cartQuickSi(n->rom) && n->accuracy == ACCURACY_HLE;
 	memset(n->eeprom, 0xFF, sizeof(n->eeprom));
 	// 1, 1.5, 2, 2.5, 3 or 4 times the CPU's clock, once the boot is done.

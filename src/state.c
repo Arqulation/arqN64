@@ -127,7 +127,7 @@ static void blankRunning(uint8_t* machine) {
 	BLANK(rdp), BLANK(hle), BLANK(hleAudio), BLANK(isViewer);
 	BLANK(hleCheck), BLANK(gfxRsp), BLANK(hleShortTasks), BLANK(fle), BLANK(slice), BLANK(accuracy), BLANK(opCycles);
 	BLANK(emulatorLike), BLANK(rspPlainTiming), BLANK(ocWantNum), BLANK(ocWantDen);
-	BLANK(rdpPending), BLANK(dirtyPages);
+	BLANK(quickSi), BLANK(quickPi), BLANK(quickRdp), BLANK(rdpPending), BLANK(dirtyPages);
 	uint8_t* const flags = machine + inMachine(offsetof(struct N64, pageFlags));
 	for (uint32_t p = 0; p <= (RDRAM_SIZE >> 12); ++p) {
 		flags[p] = p < (RDRAM_SIZE >> 12) ? flags[p] & PAGE_RSP_READS : 0;
@@ -395,6 +395,7 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 	bool const sameTiming = n->fast == was->fast;
 	n->opCycles = sameTiming ? was->opCycles : n->fast ? 2 : 1;
 	n->ocWantNum = was->ocWantNum, n->ocWantDen = was->ocWantDen;
+	n->quickSi = was->quickSi, n->quickPi = was->quickPi, n->quickRdp = was->quickRdp;
 	// The GL renderer kept, its pages stay flagged for giving back what it drew. The pages the RSP's task has
 	// read are the state's: a store to one waits for the RSP, which would be elsewhere without.
 	for (uint32_t p = 0; p < (RDRAM_SIZE >> 12); ++p) {

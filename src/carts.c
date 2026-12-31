@@ -38,6 +38,22 @@ bool cartQuickPi(const uint8_t* rom, size_t size) {
 	return !memcmp(rom + 0x3B, "NSM", 3) && size > 8 << 20;
 }
 
+// Games that miss a frame with the RDP's times as measured, which on a console they don't: an action game's
+// fade never ends once its first frame, 15.4 of the 16.7 ms there are, is late. (What its pixels that fail
+// the alpha compare cost isn't measured.)
+static const char gameIdsQuickRdp[][4] = {
+	"NHC",
+};
+
+bool cartQuickRdp(const uint8_t* rom) {
+	for (size_t i = 0; i < sizeof(gameIdsQuickRdp) / sizeof(*gameIdsQuickRdp); ++i) {
+		if (!memcmp(rom + 0x3B, gameIdsQuickRdp[i], 3)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // Games whose controller thread drops a request that comes while its SI transfer is still going, which
 // the CPU's and the graphics' timings in hle accuracy bring about: the SI takes the emulators' time there.
 static const char gameIdsQuickSi[][4] = {
