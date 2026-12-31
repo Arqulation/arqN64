@@ -409,8 +409,9 @@ static void hackBankTable(struct N64* n) {
 }
 
 static void piDma(struct N64* n, uint32_t len, bool toRdram) {
-	// The game's first after the boot's, which checks the code it loaded: the game's sound isn't set up yet.
-	if (n->emulatorLike && n->stats.piDmas == 1) {
+	// Done by the game's first after the boot's, which checks the code it loaded: the game's sound isn't set up
+	// yet. Told by the code alone, as run-ahead goes back over that DMA.
+	if (n->emulatorLike) {
 		hackBankTable(n);
 	}
 	uint32_t const cart = n->pi.cartAddr;
