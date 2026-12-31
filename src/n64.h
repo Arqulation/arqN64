@@ -434,7 +434,8 @@ struct N64 {
 	// exact addresses, and a blanked VI window still shows the
 	// picture. hle puts speed first: high-level graphics (hle.c) for the microcodes it knows, which
 	// also reads display lists hacks left at addresses the RSP's DMA can't (SP DMA is 8-byte aligned
-	// in every mode). compat is true for mle only; emulatorLike for mle and hle.
+	// in every mode), and, like mle, aligns misaligned accesses down and reads null pointers as zero.
+	// compat is true for mle only; emulatorLike for mle and hle.
 	int accuracy;
 	bool compat;
 	// mle and hle behave like the emulators hacks were made on where retail games can't tell: RDRAM

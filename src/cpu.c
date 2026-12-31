@@ -761,7 +761,7 @@ static bool address(struct N64* n, uint64_t vaddr, int align, bool store, uint32
 	if (__builtin_expect(!n->compat && (uint64_t) (int64_t) (int32_t) vaddr != vaddr, 0) && !cpuWide(&n->cpu)) {
 		return addressWide(n, vaddr, align, store, paddr);
 	}
-	if ((vaddr & (align - 1)) && n->compat) {
+	if ((vaddr & (align - 1)) && n->emulatorLike) {
 		vaddr &= ~(uint64_t) (align - 1);
 	} else if (vaddr & (align - 1)) {
 		faultAddress(&n->cpu, vaddr);
@@ -1089,11 +1089,12 @@ static void cop0Execute(struct N64* n, uint32_t op) {
 	}
 }
 
-// In mle and hle accuracy, an unmapped access within 64 KiB of address zero (a null pointer) reads
-// zero and writes nothing instead of missing the TLB.
+// In mle and hle accuracy, an unmapped access within 64 KiB of address zero (a null pointer), or just
+// below kseg0 (one made a kseg0 address, then indexed by -1), reads zero and writes nothing instead of
+// missing the TLB.
 static bool nullAccess(struct N64* n, uint64_t vaddr) {
 	uint32_t v = (uint32_t) vaddr, p;
-	return n->emulatorLike && (v < 0x10000 || v >= 0xFFFF0000u) && !cpuPeekAddress(n, vaddr, &p);
+	return n->emulatorLike && (v < 0x10000 || v >= 0xFFFF0000u || v >> 16 == 0x7FFF) && !cpuPeekAddress(n, vaddr, &p);
 }
 
 // Big-endian bytes, as RDRAM and the cache lines hold them.
