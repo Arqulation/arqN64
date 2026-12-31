@@ -273,8 +273,16 @@ bool n64StateSave(struct N64* n, void* data, size_t size, bool quick) {
 		rdp->tmemSource = NULL, rdp->renderers = NULL, rdp->gpu = NULL;
 		for (int i = 0; i < 2; ++i) {
 			struct Stage* s = &rdp->stage[i];
-			s->a.v = s->b.v = s->m.v = s->d.v = NULL;
+			struct Input* const inputs[4] = { &s->a, &s->b, &s->m, &s->d };
+			for (int j = 0; j < 4; ++j) {
+				// (with the bytes no field uses, which the compiler may leave as they were)
+				int const step = inputs[j]->step;
+				memset(inputs[j], 0, sizeof(*inputs[j]));
+				memcpy(&inputs[j]->step, &step, sizeof(step));
+			}
 			memset(s->alpha, 0, sizeof(s->alpha));
+			size_t const used = offsetof(struct Stage, readsCombined) + sizeof(s->readsCombined);
+			memset((uint8_t*) s + used, 0, sizeof(*s) - used);
 		}
 		rdpKeyPut(rdp);
 	}
