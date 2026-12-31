@@ -27,6 +27,7 @@ enum { IDLE, RUN, ASK, QUIT };
 enum { SPIN = 4000 };
 
 struct RspThread {
+	struct N64* machine;
 	pthread_t thread;
 	pthread_mutex_t lock;
 	pthread_cond_t wake, done;
@@ -96,8 +97,9 @@ static int await(struct RspThread* t, int from, atomic_bool* sleeper) {
 }
 
 static void* run(void* arg) {
-	struct N64* n = arg;
-	struct RspThread* t = n->rspThread;
+	// (not found through the machine: a state may be loaded into it before the thread first runs)
+	struct RspThread* t = arg;
+	struct N64* n = t->machine;
 	onThread = true;
 	while (await(t, IDLE, &t->sleeping) == RUN) {
 		if (atomic_load(&t->hleJob)) {
@@ -120,8 +122,9 @@ void rspThreadStart(struct N64* n) {
 	pthread_mutex_init(&t->lock, NULL);
 	pthread_cond_init(&t->wake, NULL);
 	pthread_cond_init(&t->done, NULL);
+	t->machine = n;
 	n->rspThread = t;
-	if (pthread_create(&t->thread, NULL, run, n)) {
+	if (pthread_create(&t->thread, NULL, run, t)) {
 		n->rspThread = NULL;
 		free(t);
 	}
