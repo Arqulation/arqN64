@@ -133,6 +133,7 @@ void cpuPlainPrepare(const struct N64* n, struct Block* b) {
 	b->kind[b->count] = P_END;
 	b->ops[b->count] = 0;
 	b->before[b->count] = (uint16_t) cycles;
+	b->length = cycles;
 	b->cycles = whole ? cycles + most + 2 : 0;
 	b->mark = cpuLoadMark(b->ops[b->count - 1]);
 	b->waits[0] = b->waits[1] = 0;

@@ -277,21 +277,22 @@ struct Block {
 	// The virtual address the code was compiled for (TLB-mapped code can move).
 	uint32_t vaddr, paddr;
 	uint32_t count;
-	uint32_t ops[CPU_BLOCK_MAX + 1];
-	// For cpuPlainRun: the most cycles it takes (0 when it can't run there), the mark it leaves and
-	// the marks it waits for (cpuLoadMark), and each instruction's kind and the cycles before it.
-	uint32_t cycles;
+	// For cpuPlainRun: the most cycles it takes (0 when it can't run there) and those it takes, the mark it
+	// leaves and the marks it waits for (cpuLoadMark), and each instruction's kind and the cycles before it.
+	uint32_t cycles, length;
 	// N64.linesGen and tagsGen when the I-cache was last seen to have every line of it, holding what RDRAM
 	// does (cpuPlainLines).
 	uint32_t linesGen, tagsGen;
+	// Half of an idle loop over two blocks: where the other is (blockIdlePair).
+	uint32_t pair;
 	uint8_t mark, waits[2];
 	// A loop onto itself that only waits: every pass the same while what it loads is. The register its
 	// delay slot loads for the next pass's branch, as blockPollPass has it.
 	bool poll;
 	uint8_t reload;
-	// Half of an idle loop over two blocks: where the other is (blockIdlePair).
-	uint32_t pair;
+	// (What a block's end and the next one's start look at is together above, and the arrays start with it.)
 	uint8_t kind[CPU_BLOCK_MAX + 1];
+	uint32_t ops[CPU_BLOCK_MAX + 1];
 	uint16_t before[CPU_BLOCK_MAX + 1];
 };
 

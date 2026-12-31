@@ -31,7 +31,8 @@ bool PLAIN_RUN(struct N64* n, struct Block* b) {
 #define ON(kind) on##kind:
 #define DONE { ++i; op = ops[i]; goto *labels[kinds[i]]; }
 #define NEXT (base + 4 * (uint64_t) i + 4)
-#define JUMP(taken, to) { after = (taken) ? (to) : NEXT + 4; DONE }
+// (An empty delay slot is nothing but its cycle, and the block's end.)
+#define JUMP(taken, to) { after = (taken) ? (to) : NEXT + 4; if (kinds[i + 1] == P_NOP) goto end; DONE }
 #define LIKELY(taken) { if (taken) { after = NEXT + (IMM << 2); DONE } \
 	cycles += b->before[i + 1] + 1; mark = 0; after = NEXT + 4; goto leave; }
 // A single register, and hle's arithmetic on two (fpuExecuteFast's): a denormal, infinity or NaN goes there.
@@ -209,14 +210,15 @@ bool PLAIN_RUN(struct N64* n, struct Block* b) {
 		DONE
 	}
 	ON(END)
-	cycles += b->before[i];
+end:
+	cycles += b->length;
 	mark = b->mark;
 leave:;
 	// A loop that only waits: straight to its last passes before limit. One that can't be skipped (it waits
 	// for a register, say) isn't asked again on every pass.
 	if (after == base && b->poll && b != busy && cycles + b->cycles < limit) {
 		if (plainPolls(n, b, PLAIN_CACHES)) {
-			uint64_t const pass = b->before[b->count] + (mark && (mark == b->waits[0] || mark == b->waits[1]));
+			uint64_t const pass = b->length + (mark && (mark == b->waits[0] || mark == b->waits[1]));
 			cycles += (limit - cycles - b->cycles) / pass * pass;
 		} else {
 			busy = b;
@@ -229,7 +231,7 @@ leave:;
 		b = je->code;
 		// An idle loop over two blocks, straight to its last rounds.
 		if (from->pair == v && b->pair == from->vaddr && cycles + from->cycles + b->cycles < limit && (!PLAIN_CACHES || cpuPlainCached(n, b))) {
-			uint64_t const round = from->before[from->count] + b->before[b->count];
+			uint64_t const round = from->length + b->length;
 			cycles += (limit - cycles - from->cycles - b->cycles) / round * round;
 		}
 		if (b->cycles && cycles + b->cycles < limit && (!PLAIN_CACHES || cpuPlainCached(n, b))) {
