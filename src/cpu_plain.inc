@@ -6,7 +6,7 @@
 	X(SLOW) X(NOP) X(ADDIU) X(LUI) X(ORI) X(ANDI) X(XORI) X(SLTI) X(SLTIU) X(ADDI) X(DADDIU) X(SLL) \
 	X(SRL) X(SRA) X(SLLV) X(SRLV) X(SRAV) X(ADDU) X(SUBU) X(ADD) X(AND) X(OR) X(XOR) X(NOR) X(SLT) \
 	X(SLTU) X(DADDU) X(DSLL32) X(DSRL32) X(DSRA32) X(MFLO) X(MFHI) X(MULT) X(MULTU) X(LB) X(LBU) X(LH) \
-	X(LHU) X(LW) X(LWU) X(LD) X(LWC1) X(LDC1) X(SB) X(SH) X(SW) X(SD) X(SWC1) X(SDC1) X(FPU) X(BC1) \
+	X(LHU) X(LW) X(LWU) X(LD) X(LWC1) X(LDC1) X(SB) X(SH) X(SW) X(SD) X(SWC1) X(SDC1) X(FPU) X(MFC1) X(MTC1) X(ADDS) X(SUBS) X(MULS) X(BC1) \
 	X(J) X(JAL) X(JR) X(JALR) X(BEQ) X(BNE) X(BLEZ) X(BGTZ) X(BLTZ) X(BGEZ) X(BEQL) X(BNEL) X(BLEZL) \
 	X(BGTZL) X(END)
 enum {
@@ -70,14 +70,17 @@ uint8_t cpuPlainKind(uint32_t op) {
 			return RT < 4 ? P_BC1 : P_SLOW;
 		}
 		if (RS == 0 || RS == 2) {
-			return RT ? P_FPU : P_SLOW;
+			return !RT ? P_SLOW : RS ? P_FPU : P_MFC1;
+		}
+		if (RS == 16 && (op & 0x3F) <= 2) {
+			return (uint8_t) (P_ADDS + (op & 0x3F));
 		}
 		// The arithmetic but for the reserved functions, which raise an exception.
 		if (RS == 16 || RS == 17 || RS == 20 || RS == 21) {
 			uint32_t const func = op & 0x3F;
 			return func < 0x10 || func >= 0x30 || func == 0x20 || func == 0x21 || func == 0x24 || func == 0x25 ? P_FPU : P_SLOW;
 		}
-		return RS == 4 ? P_FPU : P_SLOW;
+		return RS == 4 ? P_MTC1 : P_SLOW;
 	case 0x14: return P_BEQL;
 	case 0x15: return P_BNEL;
 	case 0x16: return P_BLEZL;
@@ -108,18 +111,21 @@ static bool plainBranch(uint8_t kind) {
 }
 
 // What cpuPlainRun wants to know of a block beforehand: each instruction's kind and the cycles from
-// the block's start to it (all fixed but for what goes through execute, as FPU instructions do with the
-// caches' timing), and the marks its first instruction waits for. A block it can't take whole (a branch
-// without its delay slot, or with another branch there) has no length.
+// the block's start to it (all fixed but for what goes through execute, and for FPU arithmetic with the
+// caches' timing, which can take less than it might), and the marks its first instruction waits for. A
+// block it can't take whole (a branch without its delay slot, or with another branch there) has no length.
 void cpuPlainPrepare(const struct N64* n, struct Block* b) {
-	uint32_t cycles = 0;
+	uint32_t cycles = 0, most = 0;
 	bool whole = true;
 	for (uint32_t i = 0; i < b->count; ++i) {
 		uint32_t const op = b->ops[i];
 		uint8_t const kind = b->kind[i] = cpuPlainKind(op);
 		b->before[i] = (uint16_t) cycles;
 		cycles += n->opCycles + (i && cpuLoadStall(op, cpuLoadMark(b->ops[i - 1])));
-		cycles += kind == P_MULT || kind == P_MULTU ? 4 : kind == P_FPU && n->fast && cpuFpuOp(op) ? fpuCycles((op >> 21) & 31, op & 0x3F) : 0;
+		cycles += kind == P_MULT || kind == P_MULTU ? 4 : 0;
+		if (kind != P_SLOW && cpuFpuOp(op)) {
+			*(n->fast ? &cycles : &most) += fpuCycles((op >> 21) & 31, op & 0x3F);
+		}
 		if (plainBranch(kind)) {
 			whole = whole && i + 2 == b->count && !plainBranch(cpuPlainKind(b->ops[i + 1]));
 		}
@@ -127,7 +133,7 @@ void cpuPlainPrepare(const struct N64* n, struct Block* b) {
 	b->kind[b->count] = P_END;
 	b->ops[b->count] = 0;
 	b->before[b->count] = (uint16_t) cycles;
-	b->cycles = whole ? cycles + 2 : 0;
+	b->cycles = whole ? cycles + most + 2 : 0;
 	b->mark = cpuLoadMark(b->ops[b->count - 1]);
 	b->waits[0] = b->waits[1] = 0;
 	cpuStallMarks(b->ops[0], b->waits);

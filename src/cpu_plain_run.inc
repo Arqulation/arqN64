@@ -34,6 +34,22 @@ bool PLAIN_RUN(struct N64* n, struct Block* b) {
 #define JUMP(taken, to) { after = (taken) ? (to) : NEXT + 4; DONE }
 #define LIKELY(taken) { if (taken) { after = NEXT + (IMM << 2); DONE } \
 	cycles += b->before[i + 1] + 1; mark = 0; after = NEXT + 4; goto leave; }
+// A single register, and hle's arithmetic on two (fpuExecuteFast's): a denormal, infinity or NaN goes there.
+#define SINGLE(k) (fr || !((k) & 1) ? (uint32_t) c->fpr[k] : (uint32_t) (c->fpr[(k) & ~1u] >> 32))
+#define ARITH(operator) { \
+		if (PLAIN_CACHES || !fpu) goto fpu; \
+		uint32_t const ab = SINGLE(RD), bb = SINGLE(RT); \
+		uint32_t vb; \
+		float a, b; \
+		memcpy(&a, &ab, 4), memcpy(&b, &bb, 4); \
+		a = a operator b; \
+		memcpy(&vb, &a, 4); \
+		if (((vb >> 23) & 255) - 1 >= 254u && vb << 1) goto fpu; \
+		int const fd = SA; \
+		if (fr || !(fd & 1)) c->fpr[fd] = (c->fpr[fd] & ~0xFFFFFFFFull) | vb; \
+		else c->fpr[fd & ~1] = (c->fpr[fd & ~1] & 0xFFFFFFFFull) | (uint64_t) vb << 32; \
+		DONE \
+	}
 	goto *labels[kinds[0]];
 	ON(NOP) DONE
 	ON(ADDIU) r[RT] = sext32((uint32_t) (r[RS] + IMM)); DONE
@@ -117,10 +133,27 @@ bool PLAIN_RUN(struct N64* n, struct Block* b) {
 	ON(SB) if (!(at = WRITE(n, r[RS] + IMM, 1))) goto slow; *at = (uint8_t) r[RT]; DONE
 	ON(SH) if (!(at = WRITE(n, r[RS] + IMM, 2))) goto slow; at[0] = (uint8_t) (r[RT] >> 8), at[1] = (uint8_t) r[RT]; DONE
 	ON(FPU)
-		if (!fpu || PLAIN_CACHES) goto slow;
-		fpuExecuteFast(n, op);
+	fpu:
+		if (!fpu) goto slow;
+		if (PLAIN_CACHES) {
+			if (!fpuProbe(n, op)) goto slow;
+			cycles += c->stall;
+		} else {
+			fpuExecuteFast(n, op);
+		}
 		c->stall = 0;
 		DONE
+	ON(MFC1) if (!fpu) goto slow; r[RT] = sext32(SINGLE(RD)); DONE
+	ON(MTC1) {
+		if (!fpu) goto slow;
+		int const fs = RD;
+		if (fr || !(fs & 1)) c->fpr[fs] = (c->fpr[fs] & ~0xFFFFFFFFull) | (uint32_t) r[RT];
+		else c->fpr[fs & ~1] = (c->fpr[fs & ~1] & 0xFFFFFFFFull) | (uint64_t) (uint32_t) r[RT] << 32;
+		DONE
+	}
+	ON(ADDS) ARITH(+)
+	ON(SUBS) ARITH(-)
+	ON(MULS) ARITH(*)
 	ON(BC1) {
 		if (!fpu) goto slow;
 		fpuClearCauses(n);
@@ -167,7 +200,8 @@ bool PLAIN_RUN(struct N64* n, struct Block* b) {
 		// Anything out of the straight line, anything an interrupt or the timer may hang on, and a load
 		// the next instruction doesn't wait for after all.
 		if (delay || c->pc != went || c->nextInDelay || c->intHold || n->blockGen != gen || n->codeGen != code || c->cop0[CP0_STATUS] != status ||
-		    op >> 26 == 0x10 || (PLAIN_CACHES && op >> 26 == 0x2F) || interruptPending(n) || i + 1 >= b->count || c->loadMark != cpuLoadMark(op) ||
+		    op >> 26 == 0x10 || (PLAIN_CACHES && op >> 26 == 0x2F) || interruptPending(n) || i + 1 >= b->count ||
+		    (c->loadMark != cpuLoadMark(op) && cpuLoadStall(ops[i + 1], cpuLoadMark(op))) ||
 		    n->eventAt < limit || n->cycles + b->cycles - b->before[i + 1] >= limit) {
 			return false;
 		}
@@ -218,6 +252,8 @@ leave:;
 #undef NEXT
 #undef JUMP
 #undef LIKELY
+#undef SINGLE
+#undef ARITH
 }
 #undef READ
 #undef WRITE
