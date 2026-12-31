@@ -358,6 +358,9 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 	if (!was) {
 		return false;
 	}
+	if (n->rspThread) {
+		rspThreadDrop(n);
+	}
 	bool const keepGl = quick && n->glr;
 	struct GlrOwned* owned = n->glr && !keepGl && n->rdpPending && n->ramSize == h.ram ? malloc(sizeof(*owned) + h.ram / 8) : NULL;
 	if (owned) {

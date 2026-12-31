@@ -917,6 +917,8 @@ bool rspThreadHleStart(struct N64*, uint32_t ucode);
 bool rspThreadHleBusy(struct N64*);
 void rspThreadHleSpan(struct N64*, uint64_t span);
 void rspThreadHleJoin(struct N64*);
+// What the thread is at, waited for and thrown away: another state is about to take the machine.
+void rspThreadDrop(struct N64*);
 bool rspThreadQueue(struct N64*, const uint64_t* words, size_t count);
 void hleThreadFeed(struct N64*, const uint64_t* words, const size_t* flushes, size_t flushCount, size_t* flush, size_t* fed, size_t upTo, uint64_t end);
 static inline void n64Event(struct N64* n, uint64_t at) {

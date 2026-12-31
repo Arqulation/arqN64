@@ -366,6 +366,19 @@ void rspThreadHleJoin(struct N64* n) {
 	}
 }
 
+// Before a state is loaded: commands of a graphics task that ran on the thread may still be here for the
+// RDP. They go with the machine the task ran in.
+void rspThreadDrop(struct N64* n) {
+	struct RspThread* t = n->rspThread;
+	while (await(t, RUN, &t->waiting) == ASK) {
+		answer(n, t);
+	}
+	atomic_store(&t->hleJob, false);
+	t->interruptCount = 0;
+	t->wordCount = t->flushCount = 0;
+	glrQueueClear(n);
+}
+
 // Each slice, the commands of the task's time so far.
 static void hleSlice(struct N64* n, struct RspThread* t) {
 	if (!atomic_load(&t->hleJob) || !hleReady(n, t) || !t->hleSpan) {
