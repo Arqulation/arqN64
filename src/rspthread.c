@@ -289,6 +289,43 @@ void rspThreadHleGood(struct N64* n, uint32_t ucode) {
 	}
 }
 
+// The microcodes that may run on the thread and its last task's time, in a save state: they decide
+// where a task runs and when it ends, so a machine just started needs them to go on the same.
+struct Saved {
+	uint64_t lastSpan;
+	uint32_t ucodes[16];
+	uint32_t count;
+	// Where a state from before this was saved has zeros, or the activity counts.
+	uint32_t mark;
+};
+enum { SAVED_MARK = 0x54505352 };
+_Static_assert(sizeof(struct Saved) == RSP_THREAD_SAVED, "what a state has room for");
+
+void rspThreadStateGet(const struct N64* n, void* saved) {
+	const struct RspThread* t = n->rspThread;
+	struct Saved s = { 0 };
+	if (t) {
+		s.lastSpan = t->lastSpan, s.count = (uint32_t) t->hleUcodeCount, s.mark = SAVED_MARK;
+		memcpy(s.ucodes, t->hleUcodes, sizeof(s.ucodes));
+	}
+	memcpy(saved, &s, sizeof(s));
+}
+
+void rspThreadStateLoad(struct N64* n, const void* saved) {
+	struct RspThread* t = n->rspThread;
+	if (!t) {
+		return;
+	}
+	struct Saved s;
+	memcpy(&s, saved, sizeof(s));
+	// (a state can come from a file or a netplay host)
+	if (s.mark != SAVED_MARK || s.count > 16) {
+		s = (struct Saved) { 0 };
+	}
+	t->lastSpan = s.lastSpan, t->hleUcodeCount = (int) s.count;
+	memcpy(t->hleUcodes, s.ucodes, sizeof(t->hleUcodes));
+}
+
 // The graphics task just started, on the thread when its microcode may run there: true then, and
 // the main thread looks at it again at hleDoneAt (an estimate from the last one's time).
 bool rspThreadHleStart(struct N64* n, uint32_t ucode) {
