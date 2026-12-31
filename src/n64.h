@@ -289,6 +289,8 @@ struct Block {
 	// delay slot loads for the next pass's branch, as blockPollPass has it.
 	bool poll;
 	uint8_t reload;
+	// Half of an idle loop over two blocks: where the other is (blockIdlePair).
+	uint32_t pair;
 	uint8_t kind[CPU_BLOCK_MAX + 1];
 	uint16_t before[CPU_BLOCK_MAX + 1];
 };

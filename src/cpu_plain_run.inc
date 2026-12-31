@@ -180,8 +180,8 @@ bool PLAIN_RUN(struct N64* n, struct Block* b) {
 leave:;
 	// A loop that only waits: straight to its last passes before limit. One that can't be skipped (it waits
 	// for a register, say) isn't asked again on every pass.
-	if (!PLAIN_CACHES && after == base && b->poll && b != busy && cycles + b->cycles < limit) {
-		if (plainPolls(n, b)) {
+	if (after == base && b->poll && b != busy && cycles + b->cycles < limit) {
+		if (plainPolls(n, b, PLAIN_CACHES)) {
 			uint64_t const pass = b->before[b->count] + (mark && (mark == b->waits[0] || mark == b->waits[1]));
 			cycles += (limit - cycles - b->cycles) / pass * pass;
 		} else {
@@ -191,7 +191,13 @@ leave:;
 	uint32_t const v = (uint32_t) after;
 	const struct JitEntry* je = &n->jitTable[(v >> 2) & (JIT_TABLE_SIZE - 1)];
 	if (je->vaddr == v && je->gen == jitTag(n, v) && after == (uint64_t) (int64_t) (int32_t) v) {
+		const struct Block* const from = b;
 		b = je->code;
+		// An idle loop over two blocks, straight to its last rounds.
+		if (from->pair == v && b->pair == from->vaddr && cycles + from->cycles + b->cycles < limit && (!PLAIN_CACHES || cpuPlainCached(n, b))) {
+			uint64_t const round = from->before[from->count] + b->before[b->count];
+			cycles += (limit - cycles - from->cycles - b->cycles) / round * round;
+		}
 		if (b->cycles && cycles + b->cycles < limit && (!PLAIN_CACHES || cpuPlainCached(n, b))) {
 			waits = mark && (mark == b->waits[0] || mark == b->waits[1]);
 			cycles += waits;

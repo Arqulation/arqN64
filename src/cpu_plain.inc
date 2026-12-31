@@ -211,9 +211,10 @@ bool cpuPlainLines(const struct N64* n, struct Block* b) {
 	return true;
 }
 
-// Whether the poll loop b goes round the same again: it loads from RDRAM nobody is drawing to, and with
-// its branch's register loaded in the delay slot, that says to go on.
-static bool plainPolls(struct N64* n, const struct Block* b) {
+// Whether the poll loop b goes round the same again: it loads from RDRAM nobody is drawing to (with the
+// caches' timing, from lines the D-cache has), and with its branch's register loaded in the delay slot,
+// that says to go on.
+static bool plainPolls(struct N64* n, const struct Block* b, bool caches) {
 	const uint64_t* r = n->cpu.gpr;
 	if (b->reload && (r[b->reload & 31] == 0) != !!(b->reload & 32)) {
 		return false;
@@ -222,7 +223,8 @@ static bool plainPolls(struct N64* n, const struct Block* b) {
 		uint32_t const op = b->ops[i];
 		if (op >> 26 >= 0x20) {
 			uint32_t const size = (uint32_t[]) { 1, 2, 4, 4, 1, 2, 4, 4 }[op >> 26 & 7];
-			if (op >> 26 == 0x37 ? !plainRead(n, r[RS] + IMM, 8) : !plainRead(n, r[RS] + IMM, size)) {
+			uint64_t const from = r[RS] + IMM;
+			if (caches ? !cachedRead(n, from, op >> 26 == 0x37 ? 8 : size) : op >> 26 == 0x37 ? !plainRead(n, from, 8) : !plainRead(n, from, size)) {
 				return false;
 			}
 		}
