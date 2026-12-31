@@ -32,6 +32,12 @@ bool cartEeprom16k(const uint8_t* rom) {
 	return !memcmp(rom + 0x3B, "NK4", 3) && (!japan || rom[0x3F] >= 2);
 }
 
+// Hacks of a 1996 3D platformer, told by their size: the game itself is 8 MiB. Some crash with the console's
+// time for a cartridge DMA, in lle too.
+bool cartQuickPi(const uint8_t* rom, size_t size) {
+	return !memcmp(rom + 0x3B, "NSM", 3) && size > 8 << 20;
+}
+
 // Games whose controller thread drops a request that comes while its SI transfer is still going, which
 // the CPU's and the graphics' timings in hle accuracy bring about: the SI takes the emulators' time there.
 static const char gameIdsQuickSi[][4] = {

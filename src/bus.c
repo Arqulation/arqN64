@@ -441,7 +441,8 @@ static void piDma(struct N64* n, uint32_t len, bool toRdram) {
 	uint64_t rcp = piDmaCycles(n, cart, len);
 	// The PI's timings count the RCP's cycles, so it overclocks with the RSP (the 6105 boot's RSP gives
 	// up waiting for the boot's DMA after so many of its own cycles: a 1999 3D platformer's boot).
-	n->pi.busyUntil = n->cycles + rcp * 3 / 2;
+	// With mle, hacks of a 1996 3D platformer keep the emulators' quarter cycle a byte (cartQuickPi).
+	n->pi.busyUntil = n->cycles + (n->compat && n->quickPi ? len / 4 + 1 : rcp * 3 / 2);
 	n64Event(n, n->pi.busyUntil);
 	n->pi.status |= 1;
 }

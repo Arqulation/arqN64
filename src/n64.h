@@ -363,8 +363,8 @@ struct N64 {
 	bool pifJoybus, pifChallenged;
 	uint8_t eeprom[2048];
 	bool eeprom16k;
-	// The SI takes the emulators' timing in hle accuracy too (carts.c).
-	bool quickSi;
+	// The SI takes the emulators' timing in hle accuracy too, the PI in mle only (carts.c).
+	bool quickSi, quickPi;
 	// The cartridge's SRAM or FlashRAM (carts.c), whichever the game turns out to use. The flash's
 	// mode (FLASH_*), status, and the page buffer it programs from.
 	enum { SAVE_UNKNOWN, SAVE_SRAM, SAVE_FLASH } saveKind;
@@ -995,6 +995,7 @@ bool n64StateLoad(struct N64*, const void* data, size_t size, bool quick);
 // carts.c
 bool cartEeprom16k(const uint8_t* rom);
 bool cartQuickSi(const uint8_t* rom);
+bool cartQuickPi(const uint8_t* rom, size_t size);
 bool cartGfxRsp(const uint8_t* rom);
 
 // cheatcart.c
