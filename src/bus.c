@@ -471,7 +471,13 @@ static void siDma(struct N64* n, bool toPif) {
 		// The data reaches RDRAM as the transfer ends (n64.c): libultra invalidates the buffer's cache
 		// lines just after starting the read, and a partial line written back then is overwritten
 		// (a 1997 American football game's buffer starts mid-line).
-		n->si.status |= SI_TO_RDRAM;
+		// Hacks made on emulators, where it is there at once, may look before that.
+		if (n->emulatorLike && n->quickPi && dram + 64 <= n->ramSize) {
+			n64RdramWrite(n, dram, 64);
+			memcpy(&n->rdram[dram], n->pifRam, 64);
+		} else {
+			n->si.status |= SI_TO_RDRAM;
+		}
 	}
 	// The PIF takes a while to run the commands; the interrupt comes when the transfer is done. Like
 	// the PI it overclocks with the RCP: a 1998 falling-block puzzle game starts the next DMA after so
