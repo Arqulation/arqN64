@@ -305,6 +305,9 @@ bool n64StateSave(struct N64* n, void* data, size_t size, bool quick) {
 	if (keepGl) {
 		glrQuickSaved(n);
 	}
+	if (quick) {
+		n->viBlankFramesQuick = n->viBlankFrames;
+	}
 	return true;
 }
 
@@ -492,6 +495,9 @@ bool n64StateLoad(struct N64* n, const void* data, size_t size, bool quick) {
 	}
 	if (keepGl) {
 		glrQuickLoaded(n);
+	}
+	if (quick) {
+		n->viBlankFrames = n->viBlankFramesQuick;
 	}
 	at += RDP_SAVED;
 	// A state from before the first list or sound task has neither: what a field that's gone back over made of

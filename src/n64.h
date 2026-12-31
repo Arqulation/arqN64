@@ -622,6 +622,8 @@ struct N64 {
 	int gpuLosses, gpuGone;
 	// Frames the game has given the VI since its window was last not empty (viSetup).
 	uint32_t viBlankFrames;
+	// And at the last quick state, for its load (run-ahead's, always this machine's own).
+	uint32_t viBlankFramesQuick;
 	// Counts the times the I-cache's lines may have come to hold something else than RDRAM with no fill and no
 	// write to RDRAM: a tag stored by hand, a state loaded. And every change of a line's tag.
 	uint32_t linesGen, tagsGen;
