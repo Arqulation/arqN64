@@ -7,6 +7,7 @@
 
 #include <stddef.h>
 #include <sys/mman.h>
+#include "codemem.h"
 
 // AArch64 code for a block of cached RDRAM instructions, as jit/x64/backend.c does it: the ALU, branches and
 // RDRAM loads and stores inline, the rest through cpuJitStep, stopping after any instruction that
@@ -2325,6 +2326,8 @@ static void chain(struct Jit* j, struct Sites* miss, bool pcInX0) {
 	aLsrImm(e, 4, 0, 12);
 	aLdst(e, L_LDR, 4, TLB, 4, L_UXTW | 0x1000);
 	aDp(e, A_ADD, 4, 4, 0, S_LSL, 0);
+	// MAP_JIT is read/execute here, so on macOS go straight to the shared table.
+#if !defined(__APPLE__) || !TARGET_OS_OSX
 	uint8_t* adr = e->p;
 	emit32(e, 0);
 	aLdpW(e, 3, 6, 2, 0);
@@ -2336,12 +2339,14 @@ static void chain(struct Jit* j, struct Sites* miss, bool pcInX0) {
 	aBr(e, 5);
 	patchHere(e, other);
 	patchHere(e, stale);
+#endif
 	aBl(e, j->arena + CHAIN_REST);
 	if (miss) {
 		miss->at[miss->count++] = aB(e, NULL);
 	} else {
 		aB(e, j->leave);
 	}
+#if !defined(__APPLE__) || !TARGET_OS_OSX
 	if ((uintptr_t) e->p & 7) {
 		emit32(e, 0xD503201F);
 	}
@@ -2356,11 +2361,13 @@ static void chain(struct Jit* j, struct Sites* miss, bool pcInX0) {
 		emit32(e, 0);
 		emit32(e, 0);
 	}
+#endif
 }
 
 // chain's second entry and the jitTable, from x0 = pc, w4 = its tag and x2 = the entries; back to
 // the caller on a miss.
 static void chainRest(struct Emitter* e) {
+#if !defined(__APPLE__) || !TARGET_OS_OSX
 	aLdpW(e, 3, 6, 2, 16);
 	aDp(e, A_SUBS, ZR, 3, 0, S_LSL, 0);
 	uint8_t* other = aBcond(e, C_NE, NULL);
@@ -2370,6 +2377,7 @@ static void chainRest(struct Emitter* e) {
 	aBr(e, 5);
 	patchHere(e, other);
 	patchHere(e, stale);
+#endif
 	aUbfx(e, 1, 0, 2, JIT_TABLE_BITS);
 	aAddImmX(e, 7, N, N64_OFF(jitTable));
 	aDp(e, A_ADD | W64, 7, 7, 1, S_LSL, 4);
@@ -2379,12 +2387,14 @@ static void chainRest(struct Emitter* e) {
 	aDp(e, A_SUBS, ZR, 6, 4, S_LSL, 0);
 	uint8_t* missed2 = aBcond(e, C_NE, NULL);
 	aLdrX(e, 5, 7, (unsigned) offsetof(struct JitEntry, code));
+#if !defined(__APPLE__) || !TARGET_OS_OSX
 	aLdrX(e, 3, 2, 0);
 	aLdrX(e, 6, 2, 8);
 	aStrX(e, 3, 2, 16);
 	aStrX(e, 6, 2, 24);
 	aStpW(e, 0, 4, 2, 0);
 	aStrX(e, 5, 2, 8);
+#endif
 	aBr(e, 5);
 	patchHere(e, missed);
 	patchHere(e, missed2);
@@ -2417,11 +2427,12 @@ static uint8_t* arenaGet(struct N64* n) {
 	if (n->jitArena) {
 		return n->jitArena;
 	}
-	void* p = mmap(NULL, ARENA_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	void* p = mmap(NULL, ARENA_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, CODEMEM_FLAGS, -1, 0);
 	if (p == MAP_FAILED) {
 		return NULL;
 	}
 	n->jitArena = p;
+	codeMemWrite();
 	struct Emitter e = { p, p, (uint8_t*) p + SHARED_SIZE - 8 };
 	aPush(&e, 29, 30, 96);
 	aStp(&e, 19, 20, 16);
@@ -2460,13 +2471,15 @@ static uint8_t* arenaGet(struct N64* n) {
 	n->jitRedispatch = e.p;
 	lookup(&e, n->jitLeave);
 	if (e.p > (uint8_t*) p + CHAIN_REST) {
+		codeMemRun();
 		munmap(p, ARENA_SIZE);
 		n->jitArena = NULL;
 		return NULL;
 	}
 	e.p = (uint8_t*) p + CHAIN_REST;
 	chainRest(&e);
-	__builtin___clear_cache((char*) p, (char*) e.p);
+	codeMemFlush((char*) p, (char*) e.p);
+	codeMemRun();
 	n->jitEnter = (void (*)(struct N64*, void*)) p;
 	return p;
 }
@@ -2474,7 +2487,9 @@ static uint8_t* arenaGet(struct N64* n) {
 void jitReset(struct N64* n) {
 	n->jitUsed = SHARED_SIZE;
 	if (n->jitArena) {
+		codeMemWrite();
 		*coldUsed(n) = 0;
+		codeMemRun();
 	}
 	n->linkCount = 0;
 	++n->blockGen;
@@ -2483,15 +2498,19 @@ void jitReset(struct N64* n) {
 // A thrown-away block's code starts again at jitRedispatch (any jump to it comes with the pc set).
 void jitKill(struct N64* n, void* code) {
 	uint32_t* p = code;
+	codeMemWrite();
 	*p = 0x14000000 | ((uint32_t) (((uint8_t*) n->jitRedispatch - (uint8_t*) p) >> 2) & 0x03FFFFFF);
-	__builtin___clear_cache((char*) p, (char*) (p + 1));
+	codeMemFlush((char*) p, (char*) (p + 1));
+	codeMemRun();
 }
 
 void jitUnlink(struct N64* n) {
+	codeMemWrite();
 	for (uint32_t i = 0; i < n->linkCount; ++i) {
 		*n->links[i].site = n->links[i].was;
-		__builtin___clear_cache((char*) n->links[i].site, (char*) (n->links[i].site + 1));
+		codeMemFlush((char*) n->links[i].site, (char*) (n->links[i].site + 1));
 	}
+	codeMemRun();
 	n->linkCount = 0;
 	n->linkGen = n->blockGen;
 }
@@ -2503,6 +2522,7 @@ void* jitLink(struct N64* n, uint32_t* site, uint32_t vaddr) {
 	if (je->vaddr != vaddr || je->gen != jitTag(n, vaddr) || n->linkGen != n->blockGen) {
 		return NULL;
 	}
+	codeMemWrite();
 	uint32_t* from = site;
 	if ((vaddr & 0xC0000000u) != 0x80000000u) {
 		uint32_t const v = n->vpages[vaddr >> 12];
@@ -2514,6 +2534,12 @@ void* jitLink(struct N64* n, uint32_t* site, uint32_t vaddr) {
 		uint32_t cap = n->linkCap ? 2 * n->linkCap : 1024;
 		struct JitLink* links = realloc(n->links, cap * sizeof(*links));
 		if (!links) {
+#ifdef __APPLE__
+			if (from != site) {
+				codeMemFlush((char*) from, (char*) site);
+			}
+#endif
+			codeMemRun();
 			return je->code;
 		}
 		n->links = links;
@@ -2521,7 +2547,8 @@ void* jitLink(struct N64* n, uint32_t* site, uint32_t vaddr) {
 	}
 	n->links[n->linkCount++] = (struct JitLink) { site, *site };
 	*site = 0x14000000 | ((uint32_t) (((uint8_t*) je->code - (uint8_t*) site) >> 2) & 0x03FFFFFF);
-	__builtin___clear_cache((char*) from, (char*) (site + 1));
+	codeMemFlush((char*) from, (char*) (site + 1));
+	codeMemRun();
 	return je->code;
 }
 
@@ -2566,6 +2593,7 @@ void* jitCompile(struct N64* n, const uint32_t* ops, uint32_t count, uint32_t va
 	j->arena = arena;
 	struct Emitter* e = &j->e;
 	j->leave = e->p;
+	codeMemWrite();
 	aB(e, n->jitLeave);
 	uint8_t* entry = e->p;
 	int reload;
@@ -3135,11 +3163,13 @@ void* jitCompile(struct N64* n, const uint32_t* ops, uint32_t count, uint32_t va
 	j->e = hot;
 	j->cold = NULL;
 	if (e->p > e->end || cold.p > cold.end) {
+		codeMemRun();
 		return NULL;
 	}
-	__builtin___clear_cache((char*) start, (char*) e->p);
-	__builtin___clear_cache((char*) coldStart, (char*) cold.p);
+	codeMemFlush((char*) start, (char*) e->p);
+	codeMemFlush((char*) coldStart, (char*) cold.p);
 	n->jitUsed += (size_t) (e->p - start + 15) & ~(size_t) 15;
 	*coldUsed(n) += (size_t) (cold.p - coldStart + 15) & ~(size_t) 15;
+	codeMemRun();
 	return entry;
 }

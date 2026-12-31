@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include "codemem.h"
 
 // x86-64 code for a block of cached RDRAM instructions. The ALU and branches run inline; the rest
 // goes through cpuJitStep. Code stops after any instruction that takes the cycle count to the
@@ -1781,7 +1782,7 @@ static void linkKnown(struct Jit* j, uint64_t target, struct Sites* fail) {
 // The arena starts with the way in, jitEnter(n, code), and the way out back to C.
 static uint8_t* arenaGet(struct N64* n) {
 	if (!n->jitArena) {
-		void* p = mmap(NULL, ARENA_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		void* p = mmap(NULL, ARENA_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, CODEMEM_FLAGS, -1, 0);
 		if (p == MAP_FAILED) {
 			return NULL;
 		}
