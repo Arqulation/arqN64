@@ -192,6 +192,8 @@ struct Glr {
 	uint32_t tileGen[8], tileTlut[8];
 	// Where the search for a texture's slot starts.
 	int textureHand;
+	// The pixels the last command moved right (besideTarget).
+	int shift;
 	struct Target target[TARGETS];
 	// The depth (and stencil) the targets share. It is at least as wide and tall as the targets and the
 	// depth uploads have needed so far (depthSize).
@@ -2597,12 +2599,43 @@ static void depthToRdram(struct N64* n, struct Glr* g, int rows) {
 	g->zBack = true;
 }
 
-static void draw(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
+// How many pixels to the right of a target's the color image starts, when it is the right part of that
+// target's rows: two pictures side by side in one image, each drawn with the image's address at its own
+// left edge (a bowling game's split screen; a 1999 puzzle game's two buffers). Drawn that far right in the
+// target they share, neither has to go back to RDRAM for the other. 0 where it isn't so, or where the
+// primitive could pass the row's end, into the next row's left part.
+static int besideTarget(const struct Glr* g, const struct RDP* r, const uint64_t* w, int op) {
+	if (r->colorSize < 2 || (op != 0x24 && op != 0x25 && op != 0x36 && (op < 0x08 || op > 0x0F))) {
+		return 0;
+	}
+	uint32_t const bytes = r->colorSize == 3 ? 4 : 2, row = r->colorWidth * bytes;
+	uint32_t right = r->cycleType >= 2 ? (uint32_t) (r->scissorX1 >> 2) + 1 : (uint32_t) (r->scissorX1 + 3) >> 2;
+	if (op >= 0x24) {
+		uint32_t const x1 = ((uint32_t) (w[0] >> 44) & 0xFFF) / 4 + 1;
+		right = x1 < right ? x1 : right;
+	}
+	uint32_t shift = 0;
+	for (int i = 0; i < TARGETS; ++i) {
+		const struct Target* t = &g->target[i];
+		uint32_t const past = r->colorAddr - t->addr;
+		if (t->texture && t->width == r->colorWidth && t->size == r->colorSize && r->colorAddr > t->addr && past < row && past / bytes > shift) {
+			shift = past / bytes;
+		}
+	}
+	// The depth image's part too, when it is being cleared.
+	if (!shift && r->colorSize == 2 && r->colorAddr == r->zAddr && g->zWidth == r->colorWidth && r->colorAddr > g->zAddr && r->colorAddr - g->zAddr < row) {
+		shift = (r->colorAddr - g->zAddr) / 2;
+	}
+	// By fours, so the dither's pattern, a fill's halves and both images' alignment stay as they were.
+	return (shift & 3) || right + shift > r->colorWidth || (r->zAddr && r->zAddr <= shift * 2) ? 0 : (int) shift;
+}
+
+static void draw(struct N64* n, struct RDP* r, const uint64_t* w, int op, const struct GlrCorners* corners) {
 	struct Glr* g = n->glr;
 	use(g);
 	g->seq = r->seq;
 	uint64_t c = w[0];
-	const struct GlrCorners* q = op >= 0x08 && op <= 0x0F ? queued(g, w) : NULL;
+	const struct GlrCorners* q = op >= 0x08 && op <= 0x0F ? corners : NULL;
 	// The depth slope of a triangle's pixels (the RDP's rectangles keep the last one's), and the coverage
 	// model's edges. A rectangle's pixels are all in, so none of its sub-lines' edges are used.
 	if (op >= 0x08 && op <= 0x0F) {
@@ -2829,8 +2862,8 @@ static void draw(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 	rectangle(g, (float) x0, (float) y0, (float) (x1 + 1), (float) (y1 + 1), (float) r->primZ / 0x3FFFF, ss, ts, flip);
 }
 
-void glrDraw(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
-	draw(n, r, w, op);
+static void drawCommand(struct N64* n, struct RDP* r, const uint64_t* w, int op, const struct GlrCorners* corners) {
+	draw(n, r, w, op, corners);
 	// What the GPU drew leaves the next pixel's COMBINED as the RDP would (the RDP's own drawing
 	// keeps it already).
 	bool triangle = op >= 0x08 && op <= 0x0F;
@@ -2838,6 +2871,48 @@ void glrDraw(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 	    !(isDepth(n->glr, r->zAddr) && r->colorAddr == r->zAddr && r->colorSize == 2)) {
 		rdpLastCombined(n, r, w, op);
 	}
+}
+
+void glrDraw(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
+	struct Glr* g = n->glr;
+	bool const isTriangle = op >= 0x08 && op <= 0x0F;
+	const struct GlrCorners* q = isTriangle ? queued(g, w) : NULL;
+	int const shift = besideTarget(g, r, w, op);
+	if (shift != g->shift) {
+		g->shift = shift, g->fastValid = false;
+	}
+	if (!shift) {
+		drawCommand(n, r, w, op, q);
+		return;
+	}
+	// The same pixels of both images, counted from the target's address.
+	uint32_t const colorAddr = r->colorAddr, zAddr = r->zAddr;
+	int const x0 = r->scissorX0, x1 = r->scissorX1;
+	r->colorAddr -= (uint32_t) shift * (r->colorSize == 3 ? 4 : 2), r->zAddr -= zAddr ? (uint32_t) shift * 2 : 0;
+	r->scissorX0 += shift * 4, r->scissorX1 += shift * 4;
+	uint64_t moved[22];
+	struct GlrCorners corners;
+	if (isTriangle) {
+		memcpy(moved, w, (size_t) (4 + (op & 4 ? 8 : 0) + (op & 2 ? 8 : 0) + (op & 1 ? 2 : 0)) * 8);
+		for (int i = 1; i < 4; ++i) {
+			moved[i] += (uint64_t) shift << 48;
+		}
+		if (q) {
+			corners = *q;
+			memcpy(corners.edges, moved, sizeof corners.edges);
+			for (int i = 0; i < 3; ++i) {
+				corners.v[i][0] += (float) shift;
+			}
+			q = &corners;
+		}
+	} else {
+		uint64_t const right = (w[0] >> 44 & 0xFFF) + (uint64_t) shift * 4, left = (w[0] >> 12 & 0xFFF) + (uint64_t) shift * 4;
+		moved[0] = (w[0] & ~(0xFFFull << 44 | 0xFFFull << 12)) | (right < 0xFFF ? right : 0xFFF) << 44 | (left < 0xFFF ? left : 0xFFF) << 12;
+		moved[1] = op == 0x36 ? 0 : w[1];
+	}
+	drawCommand(n, r, moved, op, q);
+	r->colorAddr = colorAddr, r->zAddr = zAddr;
+	r->scissorX0 = x0, r->scissorX1 = x1;
 }
 
 // RDRAM [addr, addr + len) about to be read or written by the CPU or a DMA: each target that drew
