@@ -9,8 +9,9 @@
 #include <tmmintrin.h>
 #elif defined(__SSE2__)
 #include <emmintrin.h>
-#elif defined(__aarch64__)
+#elif defined(__ARM_NEON)
 #include <arm_neon.h>
+#include "neon32.h"
 #endif
 
 // The RSP vector unit, eight lanes at a time. The 48-bit accumulator is kept as three 16-bit
@@ -187,7 +188,7 @@ static const uint8_t elementMasks[16][16] __attribute__((aligned(16))) = {
 static v8 pick(const int16_t* t, const uint8_t* mask) {
 #if defined(__SSSE3__)
 	return (v8) _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*) t), _mm_load_si128((const __m128i*) mask));
-#elif defined(__aarch64__)
+#elif defined(__ARM_NEON)
 	return (v8) vqtbl1q_u8(vld1q_u8((const uint8_t*) t), vld1q_u8(mask));
 #else
 	typedef uint8_t b16 __attribute__((vector_size(16)));
