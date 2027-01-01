@@ -24,6 +24,7 @@
 #include <stdint.h>
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
+#include "../neon32.h"
 #endif
 
 #include "arithmetics.h"

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 #include "n64.h"
+#include "wide.h"
 
 #include <string.h>
 
@@ -1243,21 +1244,10 @@ static bool store(struct N64* n, uint64_t vaddr, int size, uint64_t v) {
 // dividend at a time through a 67-bit remainder, adding the divisor back after a step that went below
 // zero and subtracting it after one that didn't (Accu64, from hardware).
 static uint32_t divideWide(int32_t dividend, uint64_t divisor) {
-	unsigned __int128 const mask = ((unsigned __int128) 1 << 67) - 1;
 	bool const negative = (dividend < 0) != ((divisor >> 31) & 1);
 	uint32_t const a = dividend < 0 ? 0u - (uint32_t) dividend : (uint32_t) dividend;
 	uint64_t const magnitude = divisor & 0x80000000u ? 0 - divisor : divisor;
-	unsigned __int128 const d = (unsigned __int128) (__int128) (int64_t) magnitude & mask;
-	unsigned __int128 rest = 0;
-	uint32_t q = 0;
-	bool subtract = true;
-	for (int bit = 31; bit >= 0; --bit) {
-		rest = ((rest << 1) | ((a >> bit) & 1)) & mask;
-		rest += subtract ? (~d & mask) + 1 : d;
-		subtract = (rest >> 67) & 1;
-		rest &= mask;
-		q = q << 1 | subtract;
-	}
+	uint32_t const q = wideDivideSteps(a, magnitude);
 	return negative ? 0u - q : q;
 }
 
@@ -1368,16 +1358,16 @@ static void special(struct N64* n, uint32_t op) {
 	}
 	case 0x1C: {
 		c->stall += 7;
-		__int128 p = (__int128) (int64_t) s * (int64_t) t;
-		c->lo = (uint64_t) p;
-		c->hi = (uint64_t) (p >> 64);
+		uint64_t lo;
+		c->hi = wideMulS((int64_t) s, (int64_t) t, &lo);
+		c->lo = lo;
 		return;
 	}
 	case 0x1D: {
 		c->stall += 7;
-		unsigned __int128 p = (unsigned __int128) s * t;
-		c->lo = (uint64_t) p;
-		c->hi = (uint64_t) (p >> 64);
+		uint64_t lo;
+		c->hi = wideMulU(s, t, &lo);
+		c->lo = lo;
 		return;
 	}
 	case 0x1E: {

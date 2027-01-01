@@ -4,6 +4,7 @@
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 #include "n64.h"
 #include "rdp.h"
+#include "wide.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -491,7 +492,7 @@ static void hleSlice(struct N64* n, struct RspThread* t) {
 		return;
 	}
 	uint64_t const passed = n->cycles - t->hleStart;
-	size_t const upTo = passed >= t->hleSpan ? t->wordCount : (size_t) ((unsigned __int128) t->wordCount * passed / t->hleSpan);
+	size_t const upTo = passed >= t->hleSpan ? t->wordCount : (size_t) wideMulDiv(t->wordCount, passed, t->hleSpan);
 	if (upTo > t->hleFed) {
 		hleFeed(n, t, upTo);
 	}
