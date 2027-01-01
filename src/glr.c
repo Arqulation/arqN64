@@ -1082,6 +1082,24 @@ static struct Target* target(struct N64* n, struct Glr* g, uint32_t addr, uint32
 		if (relayout(n, g, o, t)) {
 			continue;
 		}
+		// Only the first or the last rows it drew are shared (two buffers that overlap by a row, a 2000
+		// motorbike racer's): those go back, and it keeps the others. They leave its rows before they're
+		// written, so the write isn't taken for its drawing.
+		int const first = from > o->addr ? (int) ((from - o->addr) / oRow) : 0, past = (int) ((to - o->addr + oRow - 1) / oRow);
+		if (first > o->dirtyFrom && past >= o->dirtyTo) {
+			int const last = o->dirtyTo;
+			o->dirtyTo = first;
+			o->loadedRows = first < o->loadedRows ? first : o->loadedRows;
+			writePixels(n, o, first, last);
+			continue;
+		}
+		if (first <= o->dirtyFrom && past < o->dirtyTo) {
+			int const start = o->dirtyFrom;
+			o->dirtyFrom = past;
+			o->loadedRows = start < o->loadedRows ? start : o->loadedRows;
+			writePixels(n, o, start, past);
+			continue;
+		}
 		writePixels(n, o, o->dirtyFrom, o->dirtyTo);
 		o->dirtyFrom = o->dirtyTo = 0;
 		o->loadedRows = 0;
