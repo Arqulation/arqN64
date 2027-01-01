@@ -1188,8 +1188,9 @@ static void skipIdle(struct Emitter* e, uint32_t vaddr, uint32_t paddr, bool fas
 	xAluI(e, X_CMP, 8, R(RAX), 1);
 	skip[sites++] = xJcc(e, CC_LE, NULL);
 	xAluI(e, X_SUB, 8, R(RAX), 1);
-	xShiftI(e, X_SHR, 8, R(RAX), opCycles == 4 ? 3 : 1);
-	xLea(e, 8, R13, MI(R13, RAX, opCycles == 4 ? 8 : 2, 0));
+	int const shift = opCycles == 4 ? 3 : opCycles == 2 ? 2 : 1;
+	xShiftI(e, X_SHR, 8, R(RAX), shift);
+	xLea(e, 8, R13, MI(R13, RAX, 1 << shift, 0));
 	for (int i = 0; i < sites; ++i) {
 		patchHere(e, skip[i]);
 	}

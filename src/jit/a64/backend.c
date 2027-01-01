@@ -1486,8 +1486,9 @@ static void skipIdle(struct Emitter* e, uint32_t vaddr, uint32_t paddr, bool fas
 	aDpImm(e, A_SUBS_IMM | W64, ZR, LEFT, 1);
 	skip[sites++] = aBcond(e, C_LE, NULL);
 	aDpImm(e, A_SUB_IMM | W64, 0, LEFT, 1);
-	aLsrImmX(e, 0, 0, opCycles == 4 ? 3 : 1);
-	aDp(e, A_SUB | W64, LEFT, LEFT, 0, S_LSL, opCycles == 4 ? 3 : 1);
+	int const shift = opCycles == 4 ? 3 : opCycles == 2 ? 2 : 1;
+	aLsrImmX(e, 0, 0, (unsigned) shift);
+	aDp(e, A_SUB | W64, LEFT, LEFT, 0, S_LSL, (unsigned) shift);
 	for (int i = 0; i < sites; ++i) {
 		patchHere(e, skip[i]);
 	}
