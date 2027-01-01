@@ -1116,7 +1116,12 @@ static void writePixels(struct N64* n, struct Target* t, int from, int to) {
 	uint32_t bytes = t->size == 3 ? 4 : t->size == 1 ? 1 : 2;
 	uint32_t start = t->addr + (uint32_t) from * t->width * bytes;
 	// First, as it may give back another target's rows (through g->image).
+	bool const drawn = from >= t->dirtyFrom && to <= t->dirtyTo;
 	n64RdramWrite(n, start & (RDRAM_SIZE - 1), (uint32_t) (to - from) * t->width * bytes);
+	if (drawn && t->dirtyTo <= t->dirtyFrom && !n->fle) {
+		// It gave back this target's, these rows too. (FLE leaves out the rows a write replaces.)
+		return;
+	}
 	forgetRows(g, start, (uint32_t) (to - from) * t->width * bytes, t);
 	GfxTexture* source = t->texture;
 	if (t->scale > 1) {
