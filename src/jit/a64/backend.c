@@ -24,7 +24,7 @@
 // The arena's first half has the shared code and the blocks' hot code (n->jitUsed), its second half
 // their cold code: slow paths, misses and the exits a pass seldom takes. How much of the second half
 // is used is kept at the end of the shared code's space.
-enum { ARENA_SIZE = 128 << 20, BLOCK_CODE_MAX = 32 << 10, SHARED_SIZE = 512, CHAIN_REST = 384 };
+enum { ARENA_SIZE = 128 << 20, BLOCK_CODE_MAX = 32 << 10, SHARED_SIZE = 1024, CHAIN_REST = 512 };
 
 static uint64_t* coldUsed(struct N64* n) {
 	return (uint64_t*) (n->jitArena + SHARED_SIZE - 8);
@@ -253,6 +253,8 @@ struct Jit {
 	// Status.FR as the block was compiled: with it clear, odd 32-bit FPU registers are the high
 	// halves of even ones.
 	bool fr;
+	// Where the block is in RDRAM, and its instructions.
+	uint32_t blockAt, blockCount;
 	// Status already checked on the way here for CU1, and for FR: until a call or a join.
 	bool cu1Seen, frSeen;
 	// While hot exits are emitted: the cold code, where their calls to jitLink go.
@@ -1629,7 +1631,12 @@ static void emitHelper(struct Jit* j, uint32_t op, uint64_t pc, uint32_t paddr, 
 	}
 	aMovX(e, 0, N);
 	aMovImm(e, 1, op);
-	aMovImm64(e, IP, (uint64_t) (uintptr_t) cpuJitStep);
+	bool const store = j->fast && ((op >> 29) == 5 || (op >> 29) == 7) && op >> 26 != 0x2F;
+	if (store) {
+		aMovImm(e, 2, j->blockAt);
+		aMovImm(e, 3, j->blockCount);
+	}
+	aMovImm64(e, IP, store ? (uint64_t) (uintptr_t) cpuJitStore : (uint64_t) (uintptr_t) cpuJitStep);
 	aBlr(e, IP);
 	if (j->fle) {
 		loadPinned(e);
@@ -2469,6 +2476,12 @@ static uint8_t* arenaGet(struct N64* n) {
 	aPop(&e, 29, 30, 96);
 	aRet(&e);
 	n->jitRedispatch = e.p;
+	// (jumps between blocks write only the pc, and there may be no block here now)
+	aLdrX(&e, 0, CPU, CPU_OFF(pc));
+	aDpImm(&e, A_ADD_IMM | W64, 0, 0, 4);
+	aStrX(&e, 0, CPU, CPU_OFF(nextPc));
+	storeByte(&e, CPU_OFF(inDelay), 0);
+	storeByte(&e, CPU_OFF(nextInDelay), 0);
 	lookup(&e, n->jitLeave);
 	if (e.p > (uint8_t*) p + CHAIN_REST) {
 		codeMemRun();
@@ -2580,6 +2593,7 @@ void* jitCompile(struct N64* n, const uint32_t* ops, uint32_t count, uint32_t va
 	j->rdpThreads = n->rdpThreads > 0 || n->rdpGl;
 	j->rdpGl = n->rdpGl;
 	j->fast = n->fast;
+	j->blockAt = paddr, j->blockCount = count;
 	j->fle = n->fast && n->fle;
 	j->ramBits = n->ramSize < RDRAM_SIZE ? 22 : 23;
 	j->plainCount = n->countCycles == 2;
@@ -3001,6 +3015,10 @@ void* jitCompile(struct N64* n, const uint32_t* ops, uint32_t count, uint32_t va
 			uint8_t* away = aBcond(e, C_NE, NULL);
 			aDp(e, A_SUBS | W64, ZR, LEFT, ZR, S_LSL, 0);
 			uint8_t* spent = aBcond(e, C_LE, NULL);
+			if (j->fast) {
+				// A store in the pass may have thrown this block away: its start is jitRedispatch then.
+				aStrX(e, 1, CPU, CPU_OFF(pc));
+			}
 			if (pollPass) {
 				aLdrb(e, 0, CPU, CPU_OFF(pollTried));
 				uint8_t* tried = aCbnz(e, 0, NULL);

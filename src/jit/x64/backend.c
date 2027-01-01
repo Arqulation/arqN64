@@ -21,7 +21,7 @@
 // The arena's first half has the shared code and the blocks' hot code (n->jitUsed), its second half
 // their cold code: slow paths, misses and the exits but the block's end. How much of the second half
 // is used is kept at the end of the shared code's space.
-enum { ARENA_SIZE = 256 << 20, BLOCK_CODE_MAX = 32 << 10, SHARED_SIZE = 256 };
+enum { ARENA_SIZE = 256 << 20, BLOCK_CODE_MAX = 32 << 10, SHARED_SIZE = 512 };
 
 static uint64_t* coldUsed(struct N64* n) {
 	return (uint64_t*) (n->jitArena + SHARED_SIZE - 8);
@@ -188,6 +188,8 @@ struct Jit {
 	uint32_t ramSize;
 	// Status.FR as the block was compiled.
 	bool fr;
+	// Where the block is in RDRAM, and its instructions.
+	uint32_t blockAt, blockCount;
 	int opCycles;
 };
 
@@ -1355,7 +1357,12 @@ static void emitHelper(struct Jit* j, uint32_t op, uint64_t pc, uint32_t paddr, 
 	storePinned(e);
 	xMovRR(e, 8, RDI, RBX);
 	xMovIKeepFlags(e, RSI, op);
-	xMovI64(e, RAX, (uint64_t) (uintptr_t) cpuJitStep);
+	bool const store = j->fast && ((op >> 29) == 5 || (op >> 29) == 7) && op >> 26 != 0x2F;
+	if (store) {
+		xMovI(e, RDX, j->blockAt);
+		xMovI(e, RCX, j->blockCount);
+	}
+	xMovI64(e, RAX, store ? (uint64_t) (uintptr_t) cpuJitStore : (uint64_t) (uintptr_t) cpuJitStep);
 	xCallR(e, RAX);
 	loadPinned(e);
 	xLoad(e, 8, R13, N64_AT(cycles));
@@ -1787,7 +1794,7 @@ static uint8_t* arenaGet(struct N64* n) {
 			return NULL;
 		}
 		n->jitArena = p;
-		struct Emitter e = { p, p, (uint8_t*) p + SHARED_SIZE };
+		struct Emitter e = { p, p, (uint8_t*) p + SHARED_SIZE - 8 };
 		xPush(&e, RBX);
 		xPush(&e, R12);
 		xPush(&e, R13);
@@ -1819,7 +1826,18 @@ static uint8_t* arenaGet(struct N64* n) {
 		xPop(&e, RBX);
 		xRet(&e);
 		n->jitRedispatch = e.p;
+		// (jumps between blocks write only the pc, and there may be no block here now)
+		xLoad(&e, 8, RAX, CPU_AT(pc));
+		xAluI(&e, X_ADD, 8, R(RAX), 4);
+		xStore(&e, 8, CPU_AT(nextPc), RAX);
+		xStoreI(&e, 1, CPU_AT(inDelay), 0);
+		xStoreI(&e, 1, CPU_AT(nextInDelay), 0);
 		lookup(&e, n->jitLeave);
+		if (e.p > e.end) {
+			munmap(p, ARENA_SIZE);
+			n->jitArena = NULL;
+			return NULL;
+		}
 		n->jitEnter = (void (*)(struct N64*, void*)) p;
 	}
 	return n->jitArena;
@@ -2004,6 +2022,7 @@ void* jitCompile(struct N64* n, const uint32_t* ops, uint32_t count, uint32_t va
 	j->rdpThreads = n->rdpThreads > 0 || n->rdpGl;
 	j->rdpGl = n->rdpGl;
 	j->fast = n->fast;
+	j->blockAt = paddr, j->blockCount = count;
 	j->fle = n->fast && n->fle;
 	j->ramSize = n->ramSize;
 	j->vpages = n->vpages;
