@@ -46,6 +46,8 @@ static void sample(int sig, siginfo_t* info, void* context) {
 	ucontext_t* uc = context;
 #if defined(__aarch64__)
 	uint64_t pc = uc->uc_mcontext.pc;
+#elif defined(__arm__)
+	uint64_t pc = (uint64_t) uc->uc_mcontext.arm_pc;
 #else
 	uint64_t pc = (uint64_t) uc->uc_mcontext.gregs[REG_RIP];
 #endif
