@@ -6,6 +6,7 @@
 
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
+#include "neon32.h"
 #endif
 
 // High-level graphics (N64_ACCURACY=hle): a graphics task's display list run here instead of by its
