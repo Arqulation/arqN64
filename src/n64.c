@@ -1190,7 +1190,7 @@ static void viPoolRun(struct N64* n, struct ViPool* p, const struct ViSetup* set
 	pthread_mutex_unlock(&p->lock);
 }
 
-static int viPicture(struct N64* n, uint32_t* out, int* width, int* height) {
+static int viWhole(struct N64* n, uint32_t* out, int* width, int* height) {
 	struct ViSetup s;
 	memset(&s, 0, sizeof(s));
 	if (!viSetup(n, &s)) {
@@ -1266,6 +1266,69 @@ static int viPicture(struct N64* n, uint32_t* out, int* width, int* height) {
 		kept->valid = true;
 	}
 	return w * h;
+}
+
+// The picture's rows as the VI showed them where the game changed the window across or the X scale from line to
+// line: each row, made with the registers the field ended with, is moved and stretched to those its line had. Changes in
+// fewer than three of the picture's lines are a mode set, not an effect, and the whole picture has the last.
+static __attribute__((noinline, cold)) void viLines(struct N64* n, uint32_t* out) {
+	struct ViChanges const* c = &n->viChanges;
+	struct ViSetup s;
+	uint32_t const* v = n->vi.reg;
+	int const from = (v[10] >> 16) & 0x3FF, to = v[10] & 0x3FF, scaleY = (int) (v[13] & 0xFFF);
+	uint32_t const halfLines = (v[6] & 0x3FF) + 1, window = v[9], scale = v[12] & 0xFFF;
+	if (!viSetup(n, &s) || to <= from || !scaleY || !scale || (window & 0x3FF) <= ((window >> 16) & 0x3FF)) {
+		return;
+	}
+	int const left = (window >> 16) & 0x3FF;
+	int inside = 0;
+	for (int i = 1, last = -1; i < c->count; ++i) {
+		int const line = (int) ((uint64_t) c->change[i].at * halfLines / n->fieldCycles) >> 1;
+		inside += line >= from >> 1 && line < to >> 1 && line != last;
+		last = line;
+	}
+	if (inside < 3) {
+		return;
+	}
+	for (int y = 0, i = 0; y < s.h; ++y) {
+		// What the registers hold when the beam gets to where a usual window begins, about a seventh into the line.
+		uint32_t const line = (uint32_t) (from >> 1) + (uint32_t) (y * 1024 / scaleY);
+		uint64_t const at = ((uint64_t) line * 14 + 2) * n->fieldCycles / ((uint64_t) halfLines * 7);
+		while (i + 1 < c->count && c->change[i + 1].at <= at) {
+			++i;
+		}
+		struct ViChange const* now = &c->change[i];
+		if (now->window == window && (now->scale & 0xFFF) == scale) {
+			continue;
+		}
+		int const begin = (now->window >> 16) & 0x3FF, end = now->window & 0x3FF, step = (int) (now->scale & 0xFFF);
+		uint32_t was[640];
+		struct ViRow next;
+		uint32_t* row = &out[y * s.w];
+		memcpy(was, row, sizeof(*was) * (size_t) s.w);
+		for (int x = 0; x < s.w; ++x) {
+			int const dot = left + (x * 1024 + 512) / (int) scale, texel = (dot - begin) * step >> 10;
+			if (dot < begin || dot >= end) {
+				row[x] = 0;
+			} else if (texel < s.w) {
+				row[x] = was[texel];
+			} else {
+				// Past the picture's side the VI goes on along the image.
+				struct ViRow* const beyond = &next;
+				viDecodeRow(n, s.wide, s.origin, (int64_t) y * s.stride + texel, 1, beyond);
+				uint8_t const cr = beyond->c[0][0], cg = beyond->c[1][0], cb = beyond->c[2][0];
+				row[x] = s.gammaOn ? (uint32_t) viGamma[cr] << 16 | (uint32_t) viGamma[cg] << 8 | viGamma[cb] : (uint32_t) cr << 16 | (uint32_t) cg << 8 | cb;
+			}
+		}
+	}
+}
+
+static int viPicture(struct N64* n, uint32_t* out, int* width, int* height) {
+	int const count = viWhole(n, out, width, height);
+	if (count && n->viChanges.count && n->viChanges.field == n->nextVi - n->fieldCycles) {
+		viLines(n, out);
+	}
+	return count;
 }
 
 int n64Picture(struct N64* n, uint32_t* out, int* width, int* height) {

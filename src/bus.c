@@ -496,6 +496,20 @@ static uint32_t viCurrent(struct N64* n) {
 	return (line % lines & ~1u) | field;
 }
 
+// Notes a change of the window across or the X scale, and makes it.
+static __attribute__((noinline, cold)) void viChanged(struct N64* n, uint32_t* r, uint32_t v) {
+	struct ViChanges* c = &n->viChanges;
+	if (c->field != n->nextVi) {
+		// (the first has what the field began with)
+		c->field = n->nextVi, c->count = 1;
+		c->change[0] = (struct ViChange) { 0, n->vi.reg[9], n->vi.reg[12] };
+	}
+	*r = v;
+	if (c->count < (int) (sizeof(c->change) / sizeof(*c->change))) {
+		c->change[c->count++] = (struct ViChange) { (uint32_t) (n->cycles - (n->nextVi - n->fieldCycles)), n->vi.reg[9], n->vi.reg[12] };
+	}
+}
+
 enum { RDRAM_INIT_CYCLES = 9050000 };
 
 // SP memory and registers, DP and MI registers: what the RSP (and the RDP it drives) can change or see.
@@ -895,7 +909,9 @@ void busWrite32(struct N64* n, uint32_t addr, uint32_t v) {
 		if (r == &n->vi.reg[1] && (n->vi.reg[9] & 0x3FF) <= ((n->vi.reg[9] >> 16) & 0x3FF) && abs((int32_t) ((v & 0xFFFFFF) - (*r & 0xFFFFFF))) > 0x2000) {
 			++n->viBlankFrames;
 		}
-		if (r == &n->vi.reg[7]) {
+		if ((r == &n->vi.reg[9] || r == &n->vi.reg[12]) && *r != v) {
+			viChanged(n, r, v);
+		} else if (r == &n->vi.reg[7]) {
 			uint32_t const bank = riBankTurns(n);
 			*r = v;
 			n->riReg[4] ^= bank ^ riBankTurns(n);
