@@ -630,6 +630,15 @@ struct N64 {
 	// The words of the compiled block a store is made from (cpuJitStore), and whether it wrote to them.
 	uint32_t ownAt, ownEnd;
 	bool ownHit;
+	// The VI's window across and its X scale as the CPU changed them in the field that ends at field, each
+	// change with the cycles into the field it came at: a game that does so line by line bends the picture (viLines).
+	struct ViChanges {
+		uint64_t field;
+		int count;
+		struct ViChange {
+			uint32_t at, window, scale;
+		} change[1024];
+	} viChanges;
 };
 
 // n64.c
