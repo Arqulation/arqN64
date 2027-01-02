@@ -100,12 +100,12 @@ struct RDP {
 	// Bumped by every command but a primitive (the GL renderer's state is the same while it is).
 	uint32_t stateGen;
 
-	// The rectangle still in the pipeline, and the clocks since its last (lateEnv). Last, and not in save
+	// The rectangle still in the pipeline (fill: of fill mode), and the clocks since its last (lateEnv, lateFill). Last, and not in save
 	// states, which keep their size.
 	struct {
 		uint64_t rect;
 		int clock;
-		bool on;
+		bool on, fill;
 	} late;
 	// Chroma keying as Set Key GB and Set Key R send it, and taken apart (setKey). A save state keeps the
 	// commands in place of the combiner's pointers (rdpKeyPut).
