@@ -1079,8 +1079,47 @@ static void frontendShow(unsigned width, unsigned height) {
 	videoRefresh(RETRO_HW_FRAME_BUFFER_VALID, width, height, 0);
 }
 
-// The VI's picture into the frontend's framebuffer, upside down for GL: from the GL buffer the GPU
-// made it in, else from picture.
+// Puts pixels (RGBA, width by height) in the texture that pictures made on the CPU go out from.
+static bool presentUpload(const uint32_t* rgba, int width, int height) {
+	if (vulkanContext) {
+		if (width > cpuPictureWidth || height > cpuPictureHeight) {
+			gfxDestroyTexture(vulkanDevice, cpuPicture);
+			cpuPictureWidth = width > cpuPictureWidth ? width : cpuPictureWidth, cpuPictureHeight = height > cpuPictureHeight ? height : cpuPictureHeight;
+			cpuPicture = gfxCreateTexture(vulkanDevice, &(struct GfxTextureInfo) { cpuPictureWidth, cpuPictureHeight, GFX_FORMAT_RGBA8, GFX_TEXTURE_SAMPLED, 1 });
+		}
+		if (!cpuPicture) {
+			cpuPictureWidth = cpuPictureHeight = 0;
+			return false;
+		}
+		gfxUploadTexture(vulkanDevice, cpuPicture, 0, 0, width, height, rgba, 0);
+		return true;
+	}
+	gl.BindTexture(GL_TEXTURE_2D, presentTexture);
+	if (width > presentWidth || height > presentHeight) {
+		presentWidth = width > presentWidth ? width : presentWidth, presentHeight = height > presentHeight ? height : presentHeight;
+		gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, presentWidth, presentHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	}
+	gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+	return true;
+}
+
+// Sends out a rectangle (x, y, width, height) of that texture at w by h, upside down for GL.
+static void presentShow(const int rect[4], int w, int h) {
+	if (vulkanContext) {
+		showVulkan(cpuPicture, rect, w, h);
+		return;
+	}
+	bool flip;
+	unsigned const target = frontendFramebuffer(w, h, &flip);
+	gl.Disable(GL_SCISSOR_TEST);
+	gl.BindFramebuffer(GL_READ_FRAMEBUFFER, presentFramebuffer);
+	gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
+	gl.BlitFramebuffer(rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3], 0, flip ? h : 0, w, flip ? 0 : h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	glrForget(machine);
+	frontendShow((unsigned) w, (unsigned) h);
+}
+
+// The VI's picture, from picture, to the frontend's framebuffer or image.
 static void present(int width, int height) {
 	int const k = n64PictureScale(machine);
 	struct Crop const c = overscan(width, height, k);
@@ -1089,44 +1128,37 @@ static void present(int width, int height) {
 	// keeps its size when a game shows one and then the other.
 	int const up = machine->glr && machine->glrScale > k ? machine->glrScale / k : 1;
 	setGeometry(w * up, h * up);
-	if (vulkanContext) {
-		// The GPU RDP doesn't run on Vulkan, so only the CPU's picture gets here.
-		if (width > cpuPictureWidth || height > cpuPictureHeight) {
-			gfxDestroyTexture(vulkanDevice, cpuPicture);
-			cpuPictureWidth = width > cpuPictureWidth ? width : cpuPictureWidth, cpuPictureHeight = height > cpuPictureHeight ? height : cpuPictureHeight;
-			cpuPicture = gfxCreateTexture(vulkanDevice, &(struct GfxTextureInfo) { cpuPictureWidth, cpuPictureHeight, GFX_FORMAT_RGBA8, GFX_TEXTURE_SAMPLED, 1 });
-		}
-		if (!cpuPicture) {
-			cpuPictureWidth = cpuPictureHeight = 0;
-			videoRefresh(NULL, (unsigned) (w * up), (unsigned) (h * up), 0);
-			return;
-		}
-		for (int i = 0; i < width * height; ++i) {
-			uint32_t p = picture[i];
-			presentRgba[i] = (p >> 16 & 0xFF) | (p & 0xFF00) | (p & 0xFF) << 16 | 0xFF000000u;
-		}
-		gfxUploadTexture(vulkanDevice, cpuPicture, 0, 0, width, height, presentRgba, 0);
-		showVulkan(cpuPicture, (const int[4]) { c.left, c.top, w, h }, w * up, h * up);
-		return;
-	}
-	bool flip;
-	unsigned const target = frontendFramebuffer(w * up, h * up, &flip);
-	gl.Disable(GL_SCISSOR_TEST);
-	gl.BindTexture(GL_TEXTURE_2D, presentTexture);
-	if (width > presentWidth || height > presentHeight) {
-		presentWidth = width > presentWidth ? width : presentWidth, presentHeight = height > presentHeight ? height : presentHeight;
-		gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, presentWidth, presentHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-	}
 	for (int i = 0; i < width * height; ++i) {
 		uint32_t p = picture[i];
 		presentRgba[i] = (p >> 16 & 0xFF) | (p & 0xFF00) | (p & 0xFF) << 16 | 0xFF000000u;
 	}
-	gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, presentRgba);
-	gl.BindFramebuffer(GL_READ_FRAMEBUFFER, presentFramebuffer);
-	gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
-	gl.BlitFramebuffer(c.left, c.top, c.left + w, c.top + h, 0, flip ? h * up : 0, w * up, flip ? 0 : h * up, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-	glrForget(machine);
-	frontendShow((unsigned) (w * up), (unsigned) (h * up));
+	if (presentUpload(presentRgba, width, height)) {
+		presentShow((const int[4]) { c.left, c.top, w, h }, w * up, h * up);
+	} else {
+		videoRefresh(NULL, (unsigned) (w * up), (unsigned) (h * up), 0);
+	}
+}
+
+// A blanked screen: black, at the last picture's size.
+static void showBlack(bool shared) {
+	enum { SIDE = 16 };
+	if (!shared) {
+		int const count = pictureWidth * pictureHeight;
+		if (count <= (int) (sizeof(picture) / sizeof(*picture))) {
+			memset(picture, 0, (size_t) count * sizeof(*picture));
+			videoRefresh(picture, (unsigned) pictureWidth, (unsigned) pictureHeight, (size_t) pictureWidth * 4);
+			return;
+		}
+	} else if (hwReady) {
+		for (int i = 0; i < SIDE * SIDE; ++i) {
+			presentRgba[i] = 0xFF000000u;
+		}
+		if (presentUpload(presentRgba, SIDE, SIDE)) {
+			presentShow((const int[4]) { 0, 0, SIDE, SIDE }, pictureWidth, pictureHeight);
+			return;
+		}
+	}
+	videoRefresh(NULL, (unsigned) pictureWidth, (unsigned) pictureHeight, 0);
 }
 
 // Copies the GPU VI's picture (width by height at n64PictureScale, from its texture's top left) into the
@@ -2105,7 +2137,7 @@ void retro_run(void) {
 	} else if (n64Picture(machine, picture, &width, &height) && width && height) {
 		showPicture(width, height, shared);
 	} else {
-		videoRefresh(NULL, (unsigned) pictureWidth, (unsigned) pictureHeight, 0);
+		showBlack(shared);
 	}
 	if (own) {
 		glesYield();
