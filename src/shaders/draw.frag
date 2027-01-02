@@ -310,17 +310,15 @@ float lodFrac;
 const int bayer[16] = int[16](0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2);
 const int magic[16] = int[16](0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0);
 
-// Fetches a level's texel. It branches because the GPU can't pick a sampler by a number worked out per
-// pixel.
-vec4 levelTexel(int k, ivec2 p) {
-	if (k == 0) return texelFetch(uTex0, p, 0);
-	if (k == 1) return texelFetch(uTex1, p, 0);
-	if (k == 2) return texelFetch(uTex2, p, 0);
-	if (k == 3) return texelFetch(uTex3, p, 0);
-	if (k == 4) return texelFetch(uTex4, p, 0);
-	if (k == 5) return texelFetch(uTex5, p, 0);
-	if (k == 6) return texelFetch(uTex6, p, 0);
-	return texelFetch(uTex7, p, 0);
+// Fetches a tile's four filter texels, or only the first when it doesn't filter.
+void levelTexels(sampler2D t, ivec4 x4, ivec4 y4, bool filters, out vec4 c0, out vec4 c1, out vec4 c2, out vec4 c3) {
+	c0 = texelFetch(t, ivec2(x4.x, y4.x), 0);
+	c1 = c2 = c3 = c0;
+	if (filters) {
+		c1 = texelFetch(t, ivec2(x4.y, y4.y), 0);
+		c2 = texelFetch(t, ivec2(x4.z, y4.z), 0);
+		c3 = texelFetch(t, ivec2(x4.w, y4.w), 0);
+	}
 }
 vec4 sampleLevel(int k, int levels, ivec2 st) {
 	// (all eight tiles: the ninth is the first again)
@@ -328,9 +326,21 @@ vec4 sampleLevel(int k, int levels, ivec2 st) {
 	ivec4 c = u.tile[3 * k + 2], x4, y4;
 	ivec2 f;
 	tileAddress(u.tile[3 * k], u.tile[3 * k + 1], c, u.image[k], st, x4, y4, f);
-	vec4 c0 = levelTexel(k, ivec2(x4.x, y4.x));
-	if (c.z == 0 || TEX_FILTER == 2u) return c0;
-	return tileFilter(c0, levelTexel(k, ivec2(x4.y, y4.y)), levelTexel(k, ivec2(x4.z, y4.z)), levelTexel(k, ivec2(x4.w, y4.w)), f);
+	bool filters = c.z != 0 && TEX_FILTER != 2u;
+	// It branches because the GPU can't pick a sampler by a number worked out per pixel, once for all
+	// four texels: PowerVR Rogue's compiler (GE8300, GLES 3.2) crashes on the program for any key when
+	// each texel has a branch of its own.
+	vec4 c0, c1, c2, c3;
+	if (k == 0) levelTexels(uTex0, x4, y4, filters, c0, c1, c2, c3);
+	else if (k == 1) levelTexels(uTex1, x4, y4, filters, c0, c1, c2, c3);
+	else if (k == 2) levelTexels(uTex2, x4, y4, filters, c0, c1, c2, c3);
+	else if (k == 3) levelTexels(uTex3, x4, y4, filters, c0, c1, c2, c3);
+	else if (k == 4) levelTexels(uTex4, x4, y4, filters, c0, c1, c2, c3);
+	else if (k == 5) levelTexels(uTex5, x4, y4, filters, c0, c1, c2, c3);
+	else if (k == 6) levelTexels(uTex6, x4, y4, filters, c0, c1, c2, c3);
+	else levelTexels(uTex7, x4, y4, filters, c0, c1, c2, c3);
+	if (!filters) return c0;
+	return tileFilter(c0, c1, c2, c3, f);
 }
 
 // The combiner's inputs for A (which is 0), B (1), the multiplier (2) and D (3). The colours are put
