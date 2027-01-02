@@ -1,18 +1,22 @@
-# The standalone app's AppImages and APK, built by Arqulators' workflow, for each release.
+# arqN64's releases, made by Arqulators' release workflow: started by hand, it builds every file for the version
+# app.cmake has, checks them and puts them in a draft release, which is then tried, given its notes and published.
 name: release
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# One at a time; one started later replaces one running.
+concurrency:
+  group: release
+  cancel-in-progress: true
+
 jobs:
-  app:
-    uses: Arqulation/Arqulators/.github/workflows/app.yml@main
+  release:
+    uses: Arqulation/Arqulators/.github/workflows/release.yml@main
     with:
-      release: ${{ github.event.release.tag_name }}
+      cores: arq_n64
     secrets:
       keystore: ${{ secrets.APK_KEYSTORE }}
