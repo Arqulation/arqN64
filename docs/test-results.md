@@ -29,23 +29,20 @@ renderer on OpenGL ES at its native scale and the GPU RDP ("GPU (Exact, HD)") on
 | RDP Fill Mode Tri (Sweep) | 2048 | 2048 | 2048 | 2048 |
 | RDP Rect No-Sync-Env 1C | 20 | 20 | 0 | 0 |
 | RDP Rect No-Sync-Env 2C | 40 | 40 | 0 | 0 |
-| RDP Rect No-Sync-Fill | 20 | 0 | 0 | 0 |
+| RDP Rect No-Sync-Fill | 20 | 20 | 0 | 0 |
 | RDP Rect-Tri - Slopes | 250 | 250 | 3 | 250 |
 | RDP Test-Mode - Span R/W | 32 | 32 | 32 | 32 |
 | RDP Test-Mode - Span Tri | 216 | 216 | 216 | 216 |
 | RDP Tri Shape+CVG - Rotation | 3888 | 3888 | 3888 | 3888 |
 | RDP Undefined Shade 1C | 64 | 64 | 64 | 64 |
-| Total | 6632 | 6612 | 6305 | 6521 |
-
-Failing everywhere: No-Sync-Fill, a fill colour set without a pipe sync reaching the end of the
-rectangle before it at a point we have no rule for.
+| Total | 6632 | 6632 | 6305 | 6521 |
 
 Failing on the GPU renderer: an Env colour set without a sync (it draws whole rectangles in one colour),
-and the slopes that wrap (Rect-Tri). It steps shade and depth and cuts edges as the RDP does only with
+a fill colour set without a sync (No-Sync-Fill), and the slopes that wrap (Rect-Tri). It steps shade and depth and cuts edges as the RDP does only with
 framebuffer fetch at its native scale (glr.c, draw.frag). Without fetch, or enlarged, it draws the way a
 GPU does, every pixel fully covered, and nearly all of the picture tests fail.
 
-Failing on the GPU RDP: the late Env colour, and the hidden bits of what it drew as the CPU reads them.
+Failing on the GPU RDP: the late Env colour, the late fill colour, and the hidden bits of what it drew as the CPU reads them.
 
 ## pdrome CPU timing ROM
 

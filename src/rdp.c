@@ -2620,6 +2620,30 @@ static __attribute__((noinline, cold)) void lateEnv(struct N64* n, struct RDP* r
 	r->stage[0] = first;
 }
 
+// The same for the fill colour after a rectangle in fill mode. From snapper64's hardware pictures (all 2,444
+// rectangles): a row is one colour, takes a clock for each eight bytes and 1 more, at least 9, and the change
+// arrives 31 clocks before its last row takes its colour, a clock later for each one before it. The first row
+// takes its colour as it starts; the others are a row's clocks behind, less so the more 64-byte blocks of
+// memory they touch.
+static __attribute__((noinline, cold)) void lateFill(struct N64* n, struct RDP* r) {
+	int x0, y0, x1, y1, cx0, cy0;
+	rectBounds(r, r->late.rect, &cx0, &cy0, &x0, &y0, &x1, &y1);
+	int const bytes = r->colorSize == 3 ? 4 : 2, words = ((x1 - x0 + 1) * bytes + 7) / 8, row = words > 8 ? words + 1 : 9;
+	int const left = 31 - r->late.clock++;
+	if (x1 < x0 || y1 < y0 || left <= -6) {
+		r->late.on = false;
+		return;
+	}
+	for (int y = y1; y >= y0 && left + 6 > (y1 - y) * row; --y) {
+		uint32_t const first = r->colorAddr + (uint32_t) (y * (int) r->colorWidth + x0) * (uint32_t) bytes;
+		int const blocks = (int) (((first + (uint32_t) ((x1 - x0 + 1) * bytes) - 1) >> 6) - (first >> 6)) + 1;
+		int const ahead = y == y0 ? words : words < 8 ? (words > 2 ? words : 2) - 8 : blocks > 2 ? blocks * 8 - 21 : 0;
+		if (left - (y1 - y) * row > ahead) {
+			fillRect(n, r, x0, y, x1, y);
+		}
+	}
+}
+
 static void execute(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 	uint64_t c = w[0];
 	if (op == 0x30 || op == 0x32 || op == 0x33 || op == 0x34 || op == 0x35) {
@@ -2630,7 +2654,7 @@ static void execute(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 	} else {
 		++r->stateGen;
 	}
-	if (op != 0x3B) {
+	if (op != (r->late.fill ? 0x37 : 0x3B)) {
 		r->late.on = false;
 	}
 	switch (op) {
@@ -2716,6 +2740,8 @@ static void execute(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 		rectBounds(r, c, &cx0, &cy0, &x0, &y0, &x1, &y1);
 		if (cycleType == 3) {
 			fillRect(n, r, x0, y0, x1, y1);
+			r->late.on = r->colorSize >= 2 && !r->gpu && !n->glr, r->late.fill = true;
+			r->late.rect = c, r->late.clock = 0;
 		} else {
 			for (int y = y0; y <= y1; ++y) {
 				if (!ownsRow(r, y)) {
@@ -2732,12 +2758,15 @@ static void execute(struct N64* n, struct RDP* r, const uint64_t* w, int op) {
 			// Drawn again in part if the environment colour changes before a sync, when that gives what
 			// drawing once would (the GPU renderers don't).
 			r->late.on = !r->imageRead && !r->zCompare && !r->zUpdate && !r->alphaCompare && !r->gpu && !n->glr && !readsLastPixel(r);
-			r->late.rect = c, r->late.clock = 0;
+			r->late.rect = c, r->late.clock = 0, r->late.fill = false;
 		}
 		break;
 	}
 	case 0x37:
 		r->fillColor = (uint32_t) c;
+		if (r->late.on) {
+			lateFill(n, r);
+		}
 		break;
 	case 0x38:
 		r->fog = unpack((uint32_t) c);
