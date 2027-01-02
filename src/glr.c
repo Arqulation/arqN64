@@ -1738,7 +1738,8 @@ static bool drawState(struct N64* n, struct Glr* g, struct RDP* r, bool textured
 		}
 		g->chained = true;
 	}
-	s.k[0] = r->k4 / 255.0f, s.k[1] = r->k5 / 255.0f;
+	// K4 and K5 are 9 bits, read as draw.frag's x9 and s9 read the first cycle's result.
+	s.k[0] = (float) (r->k4 - (r->k4 >= 384 ? 512 : 0)) / 255.0f, s.k[1] = (float) (r->k5 - (r->k5 >= 256 ? 512 : 0)) / 255.0f;
 	s.primDepth = (float) r->primZ / 0x3FFFF;
 	s.depthTest = depth && r->zCompare;
 	s.depthWrite = depth && r->zUpdate;

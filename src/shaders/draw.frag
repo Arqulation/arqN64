@@ -375,9 +375,7 @@ float alphaIn(int sel, bool multiplier) {
 vec3 rgb8(int which, int sel, bool afterFirst) {
 	if ((which == 0 || which == 3) && sel == 6) return vec3(256.0);
 	vec3 v = rgbIn(which, sel);
-	// K4 and K5 are 9 bits, read as the first cycle's result is.
-	if (which == 1 && sel == 7) return x9(v);
-	if (which == 2 && sel == 15) return s9(v);
+	// (K4 and K5 come with their sign from glr.c: worked out here, PowerVR took twice as long over a frame)
 	if (afterFirst && (sel == 0 || (which == 2 && sel == 7))) return which == 2 ? s9(v) : x9(v);
 	return e8(v);
 }
